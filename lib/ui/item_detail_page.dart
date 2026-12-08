@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../data/inventory.dart';
 import '../logic/inventory_controller.dart';
+import '../logic/product_image_url.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -437,7 +438,7 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
           keyboardType: TextInputType.url,
           style: const TextStyle(fontFamily: _fontFam),
           decoration: InputDecoration(
-            hintText: "Paste link here (https://...)",
+            hintText: "Paste a store image link here",
             hintStyle: const TextStyle(fontFamily: _fontFam),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
           ),
@@ -458,15 +459,16 @@ class _ItemDetailPageState extends State<ItemDetailPage> {
           ElevatedButton(
             onPressed: () {
               final url = urlController.text.trim();
-              final uri = Uri.tryParse(url);
-              final valid =
-                  uri != null &&
-                  (uri.scheme == 'http' || uri.scheme == 'https') &&
-                  uri.host.isNotEmpty;
+              final valid = isAllowedProductImageUrl(
+                url,
+                widget.controller.supabase.storage
+                    .from('store_assets')
+                    .getPublicUrl('validation'),
+              );
 
               if (!valid) {
                 _toast(
-                  "Please enter a valid image link starting with http(s)://",
+                  "Use an image from this store's uploads, or upload a file.",
                   isError: true,
                 );
                 return; // keep the dialog open so they can fix it

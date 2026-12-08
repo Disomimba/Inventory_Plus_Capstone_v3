@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'dart:typed_data';
 import '../data/inventory.dart';
 import '../logic/inventory_controller.dart';
+import '../logic/product_image_url.dart';
 import '../logic/product_level.dart';
 import 'widgets/app_dialog.dart';
 import 'widgets/app_toast.dart';
@@ -2881,7 +2882,7 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                   ),
                   const SizedBox(height: 5),
                   const Text(
-                    'Paste a direct link to a product image.',
+                    'Use a link to an image already uploaded to this store.',
                     style: TextStyle(
                       fontFamily: _font,
                       fontSize: 13,
@@ -2895,7 +2896,7 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                     onChanged: (value) => enteredUrl = value,
                     decoration: InputDecoration(
                       labelText: 'Image URL',
-                      hintText: 'https://example.com/image.jpg',
+                      hintText: 'https://your-project.supabase.co/storage/...',
                       errorText: validationError,
                       border: const OutlineInputBorder(),
                       enabledBorder: OutlineInputBorder(
@@ -2924,13 +2925,15 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                       FilledButton(
                         onPressed: () {
                           final value = enteredUrl.trim();
-                          final uri = Uri.tryParse(value);
-                          if (uri == null ||
-                              !uri.hasAuthority ||
-                              (uri.scheme != 'https' && uri.scheme != 'http')) {
+                          if (!isAllowedProductImageUrl(
+                            value,
+                            widget.controller.supabase.storage
+                                .from('store_assets')
+                                .getPublicUrl('validation'),
+                          )) {
                             setDialogState(
                               () => validationError =
-                                  'Enter a valid http(s) image URL.',
+                                  "Use an image from this store's uploads, or upload a file.",
                             );
                             return;
                           }
@@ -2983,6 +2986,18 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
 
     if (name.isEmpty || price == null || !price.isFinite || price < 0) {
       setState(() => _editError = 'Enter a product name and a valid price.');
+      return;
+    }
+    if (_chosenImageBytes == null &&
+        imageUrl.isNotEmpty &&
+        imageUrl != item.imageUrl &&
+        !isAllowedProductImageUrl(
+          imageUrl,
+          widget.controller.supabase.storage
+              .from('store_assets')
+              .getPublicUrl('validation'),
+        )) {
+      setState(() => _editError = 'Upload an image or use a store image URL.');
       return;
     }
     setState(() {
