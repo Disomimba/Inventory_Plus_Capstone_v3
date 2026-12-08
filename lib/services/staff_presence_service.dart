@@ -31,7 +31,9 @@ class StaffPresenceService extends ChangeNotifier {
   bool _isLoading = true;
   bool _refreshInFlight = false;
   bool _refreshQueued = false;
+  Completer<void>? _activeRefresh;
   bool _started = false;
+  bool _stopping = false;
   bool _disposed = false;
   bool _isOnBreak = false;
 
@@ -73,6 +75,7 @@ class StaffPresenceService extends ChangeNotifier {
   String? get workMode => _workMode;
 
   void bindRealtimeSync(RealtimeSyncService realtimeSync) {
+    if (_disposed || _stopping) return;
     unawaited(_realtimeSubscription?.cancel());
     _realtimeSubscription = realtimeSync.staffPresenceChanges.listen(
       (_) => unawaited(refreshActiveStaff()),
@@ -84,6 +87,7 @@ class StaffPresenceService extends ChangeNotifier {
 
   Future<void> start({required String currentModule}) async {
     if (_disposed) return;
+    _stopping = false;
 
     _currentModule = currentModule;
     if (_started) {
@@ -95,6 +99,7 @@ class StaffPresenceService extends ChangeNotifier {
     _isOnBreak = false;
 
     await _writePresence('login', true, currentModule);
+    if (_disposed || _stopping) return;
 
     _started = true;
     notifyListeners();
@@ -126,10 +131,10 @@ class StaffPresenceService extends ChangeNotifier {
         _isOnBreak
             ? 'On break'
             : _workMode == null
-                ? _currentModule
-                : _workOrderId == null
-                    ? _workMode
-                    : '$_workMode:$_workOrderId',
+            ? _currentModule
+            : _workOrderId == null
+            ? _workMode
+            : '$_workMode:$_workOrderId',
       );
     });
 
@@ -147,7 +152,8 @@ class StaffPresenceService extends ChangeNotifier {
 
     if (mode != null && _isOnBreak) return;
     final trimmedOrderId = orderId?.trim();
-    final activeOrderId = mode == null || trimmedOrderId == null || trimmedOrderId.isEmpty
+    final activeOrderId =
+        mode == null || trimmedOrderId == null || trimmedOrderId.isEmpty
         ? null
         : trimmedOrderId;
     if (_workMode == mode && _workOrderId == activeOrderId) return;
@@ -212,6 +218,8 @@ class StaffPresenceService extends ChangeNotifier {
   }
 
   Future<void> stop({String logoutReason = 'manual_logout'}) async {
+    _stopping = true;
+    _refreshQueued = false;
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     _expiryTimer?.cancel();
@@ -220,6 +228,10 @@ class StaffPresenceService extends ChangeNotifier {
     _isOnBreak = false;
     _workMode = null;
     _workOrderId = null;
+
+    await _realtimeSubscription?.cancel();
+    _realtimeSubscription = null;
+    await _activeRefresh?.future;
 
     try {
       await _heartbeatQueue;
@@ -257,7 +269,7 @@ class StaffPresenceService extends ChangeNotifier {
   }
 
   Future<void> refreshActiveStaff() async {
-    if (_disposed) return;
+    if (_disposed || _stopping) return;
 
     if (_refreshInFlight) {
       _refreshQueued = true;
@@ -265,46 +277,52 @@ class StaffPresenceService extends ChangeNotifier {
     }
 
     _refreshInFlight = true;
+    final refreshDone = Completer<void>();
+    _activeRefresh = refreshDone;
 
-    do {
-      _refreshQueued = false;
+    try {
+      do {
+        _refreshQueued = false;
 
-      try {
-        final rows = await fetchPresentStaff(
-          supabase: supabase,
-          locationId: locationId,
-          sessionToken: sessionToken,
-        );
+        try {
+          final rows = await fetchPresentStaff(
+            supabase: supabase,
+            locationId: locationId,
+            sessionToken: sessionToken,
+          );
 
-        if (_disposed) return;
+          if (_disposed || _stopping) return;
 
-        _presentStaff = List<Map<String, dynamic>>.unmodifiable(
-          rows.map((row) => Map<String, dynamic>.unmodifiable(row)),
-        );
-        _activeStaff = List<Map<String, dynamic>>.unmodifiable(
-          _presentStaff.where((row) => row['is_online'] == true),
-        );
-        _isLoading = false;
-        _scheduleNextExpiry();
-        notifyListeners();
+          _presentStaff = List<Map<String, dynamic>>.unmodifiable(
+            rows.map((row) => Map<String, dynamic>.unmodifiable(row)),
+          );
+          _activeStaff = List<Map<String, dynamic>>.unmodifiable(
+            _presentStaff.where((row) => row['is_online'] == true),
+          );
+          _isLoading = false;
+          _scheduleNextExpiry();
+          notifyListeners();
 
-        debugPrint(
-          '[StaffPresence] ACTIVE STAFF REFRESHED '
-          'location=$locationId count=${_activeStaff.length}',
-        );
-      } catch (error, stackTrace) {
-        if (_disposed) return;
+          debugPrint(
+            '[StaffPresence] ACTIVE STAFF REFRESHED '
+            'location=$locationId count=${_activeStaff.length}',
+          );
+        } catch (error, stackTrace) {
+          if (_disposed || _stopping) return;
 
-        // Keep the last good snapshot so a transient background failure does
-        // not make every active staff member disappear.
-        _isLoading = false;
-        notifyListeners();
-        debugPrint('[StaffPresence] active staff refresh failed: $error');
-        debugPrintStack(stackTrace: stackTrace);
-      }
-    } while (_refreshQueued && !_disposed);
-
-    _refreshInFlight = false;
+          // Keep the last good snapshot so a transient background failure does
+          // not make every active staff member disappear.
+          _isLoading = false;
+          notifyListeners();
+          debugPrint('[StaffPresence] active staff refresh failed: $error');
+          debugPrintStack(stackTrace: stackTrace);
+        }
+      } while (_refreshQueued && !_disposed && !_stopping);
+    } finally {
+      _refreshInFlight = false;
+      _activeRefresh = null;
+      refreshDone.complete();
+    }
   }
 
   void _scheduleNextExpiry() {
@@ -426,6 +444,7 @@ class StaffPresenceService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopping = true;
     _heartbeatTimer?.cancel();
     _expiryTimer?.cancel();
     unawaited(_realtimeSubscription?.cancel());

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inventory_plus/notifications/models/app_notification.dart';
 import 'package:inventory_plus/notifications/models/notification_priority.dart';
@@ -16,6 +18,19 @@ class _MemoryNotifications extends Fake implements NotificationRepository {
   Future<List<AppNotification>> fetchNotifications() async {
     fetchCount++;
     return List<AppNotification>.of(records);
+  }
+}
+
+class _DelayedNotifications extends _MemoryNotifications {
+  final requested = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<List<AppNotification>> fetchNotifications() async {
+    fetchCount++;
+    requested.complete();
+    await release.future;
+    return const [];
   }
 }
 
@@ -69,5 +84,23 @@ void main() {
     disposed = true;
     await tester.pump(const Duration(seconds: 10));
     expect(repository.fetchCount, 2);
+  });
+
+  test('stop waits for an active notification fetch', () async {
+    final repository = _DelayedNotifications();
+    final controller = NotificationController(NotificationService(repository));
+    final load = controller.loadNotifications();
+    await repository.requested.future;
+
+    var stopped = false;
+    final stop = controller.stop().then((_) => stopped = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(stopped, isFalse);
+
+    repository.release.complete();
+    await Future.wait([load, stop]);
+    await controller.loadNotifications();
+    expect(repository.fetchCount, 1);
+    controller.dispose();
   });
 }

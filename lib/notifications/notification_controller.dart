@@ -26,8 +26,10 @@ class NotificationController extends ChangeNotifier {
   Timer? _refreshTimer;
   bool _refreshInFlight = false;
   bool _refreshQueued = false;
+  Completer<void>? _activeRefresh;
   bool _hasLoadedSnapshot = false;
   bool _disposed = false;
+  bool _stopping = false;
 
   List<AppNotification> get notifications {
     return List.unmodifiable(_notifications);
@@ -100,6 +102,7 @@ class NotificationController extends ChangeNotifier {
   }
 
   void bindRealtimeSync(RealtimeSyncService realtimeSync) {
+    if (_disposed || _stopping) return;
     unawaited(_notificationChangesSubscription?.cancel());
     unawaited(_orderChangesSubscription?.cancel());
     _refreshTimer?.cancel();
@@ -135,41 +138,62 @@ class NotificationController extends ChangeNotifier {
   }
 
   Future<void> _refreshNotifications({bool showLoading = false}) async {
-    if (_disposed) return;
+    if (_disposed || _stopping) return;
     if (_refreshInFlight) {
       _refreshQueued = true;
       return;
     }
 
     _refreshInFlight = true;
+    final refreshDone = Completer<void>();
+    _activeRefresh = refreshDone;
     if (showLoading) _setLoading(true);
 
-    do {
-      _refreshQueued = false;
-      try {
-        _errorMessage = null;
-        final notifications = await _service.fetchNotifications();
-        if (_disposed) return;
-        _notifications = notifications;
-        _hasLoadedSnapshot = true;
-        debugPrint(
-          '[NotificationController] NOTIFICATIONS REFRESHED '
-          'count=${notifications.length}',
-        );
-        notifyListeners();
-      } catch (e) {
-        if (_disposed) return;
-        _recordError(
-          e,
-          operation: 'Notification load failed',
-          fallback: AppErrorCategory.dataLoad,
-        );
-        notifyListeners();
-      }
-    } while (_refreshQueued && !_disposed);
+    try {
+      do {
+        _refreshQueued = false;
+        try {
+          _errorMessage = null;
+          final notifications = await _service.fetchNotifications();
+          if (_disposed || _stopping) return;
+          _notifications = notifications;
+          _hasLoadedSnapshot = true;
+          debugPrint(
+            '[NotificationController] NOTIFICATIONS REFRESHED '
+            'count=${notifications.length}',
+          );
+          notifyListeners();
+        } catch (e) {
+          if (_disposed || _stopping) return;
+          _recordError(
+            e,
+            operation: 'Notification load failed',
+            fallback: AppErrorCategory.dataLoad,
+          );
+          notifyListeners();
+        }
+      } while (_refreshQueued && !_disposed && !_stopping);
+    } finally {
+      _refreshInFlight = false;
+      _activeRefresh = null;
+      refreshDone.complete();
+      if (showLoading && !_disposed && !_stopping) _setLoading(false);
+    }
+  }
 
-    _refreshInFlight = false;
-    if (showLoading && !_disposed) _setLoading(false);
+  /// Stop session-scoped polling and wait for a request already in flight
+  /// before the custom session token is revoked.
+  Future<void> stop() async {
+    if (_disposed || _stopping) return;
+    _stopping = true;
+    _refreshQueued = false;
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+    await _notificationChangesSubscription?.cancel();
+    _notificationChangesSubscription = null;
+    await _orderChangesSubscription?.cancel();
+    _orderChangesSubscription = null;
+    await _activeRefresh?.future;
   }
 
   Future<void> createNotification(AppNotification notification) async {
@@ -816,6 +840,7 @@ class NotificationController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _stopping = true;
     _refreshTimer?.cancel();
     unawaited(_notificationChangesSubscription?.cancel());
     unawaited(_orderChangesSubscription?.cancel());

@@ -134,4 +134,9 @@ class OrderAutoAssignmentService {
     unawaited(_ordersSubscription?.cancel());
     _ordersSubscription = null;
   }
+
+  Future<void> stop() async {
+    dispose();
+    await _reconciliationGate.drain();
+  }
 }

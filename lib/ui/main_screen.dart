@@ -90,6 +90,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   bool _isCheckingStockAlerts = false;
   bool _isCheckingExportReminders = false;
   bool _isCheckingOrderDelays = false;
+  Completer<void>? _stockAlertScanDone;
+  Completer<void>? _exportReminderScanDone;
+  Completer<void>? _orderDelayScanDone;
   Timer? _orderDelayTimer;
   StreamSubscription<void>? _orderDelaySubscription;
   StaffPresenceService? _staffPresenceService;
@@ -139,6 +142,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   static const String _fontFam = 'Hellix';
 
   Future<void> _startRealtimeSync() async {
+    if (_isInvalidatingSession) return;
     final locationId = widget.controller.activeLocationId;
     final userId = widget.controller.currentUserId;
     final userRole = widget.controller.currentUserRole;
@@ -1112,19 +1116,17 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     final settings = _scheduledStoreAccessSettings;
     final window = _scheduledStoreAccessWindow;
     if (settings != null && window != null) {
-      unawaited(
-        _notificationController?.resolveStoreAccessLifecycle(
-              lifecycleKind: 'access',
-              windowKey: window.accessLifecycleKey(settings.locationId),
-            ) ??
-            Future<void>.value(),
-      );
+      await (_notificationController?.resolveStoreAccessLifecycle(
+            lifecycleKind: 'access',
+            windowKey: window.accessLifecycleKey(settings.locationId),
+          ) ??
+          Future<void>.value());
     }
 
     if (_storeLogoutDialogContext != null) {
       final dialogContext = _storeLogoutDialogContext!;
 
-      if (Navigator.canPop(dialogContext)) {
+      if (dialogContext.mounted && Navigator.canPop(dialogContext)) {
         Navigator.pop(dialogContext);
       }
 
@@ -1133,10 +1135,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     }
 
     ReportExportController.instance.clear();
-    await _stopPresenceForLogout('store_hours_expired');
+    await _stopBackgroundSessionWork('store_hours_expired');
     await widget.controller.revokeCurrentSession();
-
-    await widget.realtimeSync.stop();
     await AppSessionStorage().clear();
 
     if (!mounted) return;
@@ -1218,6 +1218,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _startSessionSynchronization() async {
+    if (_isInvalidatingSession) return;
     try {
       if (kDebugMode) debugPrint('[Startup] Realtime start requested');
       await _startRealtimeSync();
@@ -1225,6 +1226,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       debugPrint('[Startup] Realtime start failed: $error');
       debugPrintStack(stackTrace: stackTrace);
     }
+    if (_isInvalidatingSession) return;
 
     try {
       final accessService = _storeAccessService;
@@ -1235,6 +1237,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       debugPrint('[Startup] Store access refresh failed: $error');
       debugPrintStack(stackTrace: stackTrace);
     }
+    if (_isInvalidatingSession) return;
 
     try {
       await _startStaffPresence();
@@ -1304,9 +1307,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     _clearStoreAccessScheduling();
     ReportExportController.instance.clear();
     try {
-      await _staffPresenceService?.stop(logoutReason: 'profile_changed');
+      await _stopBackgroundSessionWork('profile_changed');
       await widget.controller.revokeCurrentSession();
-      await widget.realtimeSync.stop();
       await AppSessionStorage().clear();
     } catch (error, stackTrace) {
       debugPrint('[Session] Profile invalidation cleanup failed: $error');
@@ -1332,7 +1334,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   Future<void> _scanInventoryAfterDeferredData() async {
     await _deferredControllerData.future;
-    if (!mounted) return;
+    if (!mounted || _isInvalidatingSession) return;
     await _scanInventoryStockAlerts();
   }
 
@@ -1408,16 +1410,26 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _scanOrderDelayNotifications() async {
-    if (_isCheckingOrderDelays || !widget.controller.isAdmin) return;
+    if (_isInvalidatingSession ||
+        _isCheckingOrderDelays ||
+        !widget.controller.isAdmin) {
+      return;
+    }
     final notificationController = _notificationController;
     final locationId = widget.controller.activeLocationId;
     if (notificationController == null || locationId == null) return;
 
     _isCheckingOrderDelays = true;
+    final scanDone = Completer<void>();
+    _orderDelayScanDone = scanDone;
     try {
       final orders = await widget.controller
           .loadActiveOrdersForDelayNotifications();
-      if (!mounted || widget.controller.activeLocationId != locationId) return;
+      if (!mounted ||
+          _isInvalidatingSession ||
+          widget.controller.activeLocationId != locationId) {
+        return;
+      }
       await notificationController.syncOrderDelayNotifications(
         locationId: locationId,
         orders: orders,
@@ -1431,11 +1443,13 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       );
     } finally {
       _isCheckingOrderDelays = false;
+      _orderDelayScanDone = null;
+      scanDone.complete();
     }
   }
 
   Future<void> _scanInventoryStockAlerts() async {
-    if (_isCheckingStockAlerts) return;
+    if (_isInvalidatingSession || _isCheckingStockAlerts) return;
 
     final notificationController = _notificationController;
     final locationId = widget.controller.activeLocationId;
@@ -1443,6 +1457,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     if (notificationController == null || locationId == null) return;
 
     _isCheckingStockAlerts = true;
+    final scanDone = Completer<void>();
+    _stockAlertScanDone = scanDone;
 
     try {
       final items = widget.controller.filterInventory(
@@ -1452,8 +1468,10 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
       final previousStates = await notificationController
           .fetchStockNotificationStates();
+      if (_isInvalidatingSession) return;
 
       for (final item in items) {
+        if (_isInvalidatingSession) return;
         final stockStatus = widget.controller.stockStatusFor(item);
         final currentStatus = _stockStatusKey(stockStatus);
         await notificationController.reconcileStockNotification(
@@ -1472,17 +1490,26 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       for (final missingItemId in previousStates.keys.where(
         (itemId) => !currentItemIds.contains(itemId),
       )) {
+        if (_isInvalidatingSession) return;
         await notificationController.resolveAllStockNotifications(
           itemId: missingItemId,
         );
       }
+    } catch (error, stackTrace) {
+      AppLogger.error(
+        'Stock notification scan failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
     } finally {
       _isCheckingStockAlerts = false;
+      _stockAlertScanDone = null;
+      scanDone.complete();
     }
   }
 
   Future<void> _scanExportReminderNotifications() async {
-    if (_isCheckingExportReminders) return;
+    if (_isInvalidatingSession || _isCheckingExportReminders) return;
 
     final notificationController = _notificationController;
     final locationId = widget.controller.activeLocationId;
@@ -1492,6 +1519,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     if (role != 'admin') return;
 
     _isCheckingExportReminders = true;
+    final scanDone = Completer<void>();
+    _exportReminderScanDone = scanDone;
 
     try {
       final service = ExportReminderService(
@@ -1500,9 +1529,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       );
 
       final inventoryDue = await service.dueReminders('inventory');
+      if (_isInvalidatingSession) return;
       final salesDue = await service.dueReminders('sales');
+      if (_isInvalidatingSession) return;
 
       for (final type in inventoryDue) {
+        if (_isInvalidatingSession) return;
         final period = ExportPeriod.current(type);
 
         await notificationController.notifyExportReminder(
@@ -1514,6 +1546,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       }
 
       for (final type in salesDue) {
+        if (_isInvalidatingSession) return;
         final period = ExportPeriod.current(type);
 
         await notificationController.notifyExportReminder(
@@ -1523,8 +1556,16 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           periodKey: period.key,
         );
       }
+    } catch (error, stackTrace) {
+      AppLogger.error(
+        'Export reminder scan failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
     } finally {
       _isCheckingExportReminders = false;
+      _exportReminderScanDone = null;
+      scanDone.complete();
     }
   }
 
@@ -4378,14 +4419,14 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       ),
     );
 
-    if (confirm != true || !mounted) return;
+    if (confirm != true || !mounted || _isInvalidatingSession) return;
+    _isInvalidatingSession = true;
 
     try {
       _clearStoreAccessScheduling();
       ReportExportController.instance.clear();
-      await _stopPresenceForLogout('manual_logout');
+      await _stopBackgroundSessionWork('manual_logout');
       await widget.controller.revokeCurrentSession();
-      await widget.realtimeSync.stop();
       await AppSessionStorage().clear();
 
       if (mounted) {
@@ -4403,12 +4444,13 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _logoutFromForcedPasswordChange() async {
+    if (_isInvalidatingSession) return;
+    _isInvalidatingSession = true;
     try {
       _clearStoreAccessScheduling();
       ReportExportController.instance.clear();
-      await _stopPresenceForLogout('manual_logout');
+      await _stopBackgroundSessionWork('manual_logout');
       await widget.controller.revokeCurrentSession();
-      await widget.realtimeSync.stop();
       await AppSessionStorage().clear();
 
       if (mounted) {
@@ -4427,6 +4469,27 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         );
       }
     }
+  }
+
+  Future<void> _stopBackgroundSessionWork(String presenceReason) async {
+    // Finish token-backed work before profile_logout_v1 revokes its session.
+    _orderDelayTimer?.cancel();
+    await _inventoryNotificationSubscription?.cancel();
+    await _orderDelaySubscription?.cancel();
+    await _approvalCountSubscription?.cancel();
+    await _currentProfileSubscription?.cancel();
+    await _storeAccessSubscription?.cancel();
+    await _orderAutoAssignmentService?.stop();
+    await widget.realtimeSync.stop();
+    await _storeAccessService?.dispose();
+
+    await Future.wait<void>([
+      if (_stockAlertScanDone != null) _stockAlertScanDone!.future,
+      if (_exportReminderScanDone != null) _exportReminderScanDone!.future,
+      if (_orderDelayScanDone != null) _orderDelayScanDone!.future,
+    ]);
+    await _notificationController?.stop();
+    await _stopPresenceForLogout(presenceReason);
   }
 
   Future<void> _stopPresenceForLogout(String reason) async {

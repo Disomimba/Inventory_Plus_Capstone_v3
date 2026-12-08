@@ -214,4 +214,6 @@ class AssignmentReconciliationGate {
     _disposed = true;
     _rerunQueued = false;
   }
+
+  Future<void> drain() => _activeCycle ?? Future<void>.value();
 }
