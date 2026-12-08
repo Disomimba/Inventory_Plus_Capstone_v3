@@ -1,10 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as io;
 import 'package:shelf_static/shelf_static.dart';
 
-// Permissive local originsf
+// Origins used by the local web development server.
 const _allowedOrigins = {
   'http://localhost:51328',
   'http://127.0.0.1:51328',
@@ -15,12 +14,18 @@ Middleware corsMiddleware() {
   return (Handler innerHandler) {
     return (Request request) async {
       final origin = request.headers['origin'];
+      final allowedOrigin = origin != null && _allowedOrigins.contains(origin)
+          ? origin
+          : null;
 
       if (request.method == 'OPTIONS') {
+        if (allowedOrigin == null) {
+          return Response.forbidden('Origin is not allowed');
+        }
         return Response.ok(
           '',
           headers: {
-            'Access-Control-Allow-Origin': origin ?? '*',
+            'Access-Control-Allow-Origin': allowedOrigin,
             'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
             'Access-Control-Allow-Headers':
                 'Origin, Content-Type, Accept, Authorization, X-Requested-With',
@@ -35,7 +40,7 @@ Middleware corsMiddleware() {
       return response.change(
         headers: {
           ...response.headers,
-          'Access-Control-Allow-Origin': origin ?? '*',
+          'Access-Control-Allow-Origin': ?allowedOrigin,
           'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
           'Access-Control-Allow-Headers':
               'Origin, Content-Type, Accept, Authorization, X-Requested-With',
