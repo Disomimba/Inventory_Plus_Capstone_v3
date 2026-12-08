@@ -4,9 +4,37 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:inventory_plus/services/classification_api_service.dart';
-import 'package:inventory_plus/services/forecasting_api_service.dart';
 
 void main() {
+  test('classification endpoint uses its own configuration', () {
+    expect(
+      HardwareClassificationApiClient.resolveConfiguredBaseUri(
+        compileTimeUrl: 'https://classification.example.com',
+        dotenvUrl: '',
+      ).host,
+      'classification.example.com',
+    );
+    expect(
+      () => HardwareClassificationApiClient.resolveConfiguredBaseUri(
+        compileTimeUrl: '',
+        dotenvUrl: '',
+      ),
+      throwsA(isA<ClassificationApiException>()),
+    );
+  });
+
+  test('web classification uses the same-origin gateway by default', () {
+    expect(
+      HardwareClassificationApiClient.resolveConfiguredBaseUri(
+        compileTimeUrl: '',
+        dotenvUrl: '',
+        isWeb: true,
+        pageUri: Uri.parse('https://inventory.example.com/dashboard?tab=tools'),
+      ).resolve('/v1/classification').toString(),
+      'https://inventory.example.com/v1/classification',
+    );
+  });
+
   test(
     'classification client sends authenticated read-only text request',
     () async {
@@ -99,7 +127,7 @@ void main() {
         engine: HardwareClassificationEngine.existing,
       ),
       throwsA(
-        isA<ForecastApiException>()
+        isA<ClassificationApiException>()
             .having((error) => error.statusCode, 'statusCode', 403)
             .having((error) => error.message, 'message', 'Admin users only'),
       ),

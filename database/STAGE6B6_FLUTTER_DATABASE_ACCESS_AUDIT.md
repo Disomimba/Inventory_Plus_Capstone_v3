@@ -47,7 +47,6 @@ after the additive migration is installed.
 | Inventory adjustment journal fallback | `transaction_history` INSERT | Inventory controller | Client builds actor/location fields | Remove fallback after `adjust_inventory_quantity_v1` is mandatory; journal stays in transactional RPC | Required |
 | Inventory baselines and product history | `transaction_history` SELECT, joined product/profile reads | Inventory detail / analytics | Client product/location filters | Session-scoped product-history and analytics RPCs with role-dependent staff identity fields | Required |
 | Legacy transaction/order history | `transaction_history`, `order_history`, `profiles` SELECT; transaction DELETE | Older controller methods | Client location and role checks | Use existing `history_page_v1`, `history_order_detail_v1`, `history_export_sales_v1`; remove/disable destructive clear-history UI unless an explicit audited Admin retention RPC is approved | Required; pagination path already uses secure RPCs |
-| Legacy forecasting controller | `transaction_history` SELECT | No current Forecasting page call found; obsolete Stage 4-style controller | Product filter only, no location | Remove after call-site verification; Stage 5D API + `forecast_daily_demand_v1` is canonical | Required cleanup; production API product lookup now has an additive session-scoped RPC |
 | Threshold settings | `threshold` SELECT/UPSERT | All read; Admin write | Global table, permissive anon policy | `runtime_settings_snapshot_v1`; Admin-only threshold mutation RPC | Required |
 | Measurements | `measurements` SELECT/INSERT/UPDATE/DELETE | Admin configuration; inventory presentation | Global table, permissive anon policy | Session read RPC and Admin-only mutation RPCs | Required |
 | Payment settings | `store_settings` SELECT | Admin/Cashier | Client location filter | Session-scoped settings snapshot; writes already use `update_store_payment_settings_v1` and `update_cashier_discount_limit_v1` | Read replacement required |
@@ -80,7 +79,6 @@ credentials internally. Deployment parity still requires isolated testing.
 | History/reporting | `history_page_v1`, `history_order_detail_v1`, `history_export_sales_v1`, `staff_performance_v1` | Session-derived location with role-dependent scope |
 | Map/settings | `save_store_map_v1`, `update_store_payment_settings_v1`, `update_cashier_discount_limit_v1` | Admin-only writes |
 | Notifications | `upsert_notification_lifecycle_v1`, `transition_stock_notification_v1` | Session-derived location and notification-domain transitions |
-| Forecasting | Backend calls `forecast_daily_demand_v1`; Flutter calls the authenticated Python API rather than Supabase directly | Admin and server-validated location |
 | Stage 6B.6 additive reads | `inventory_snapshot_v1`, `operational_orders_snapshot_v1`, `current_profile_snapshot_v1`, `staff_configuration_snapshot_v1` | Signed-in session; staff snapshot Admin-only; Helper order scope restricted |
 
 ## Realtime dependency matrix
@@ -96,7 +94,7 @@ correct for transport ownership. The authorization transport is not yet safe.
 | Approval requests | `approval_request_realtime_signals.location_id` | Invalidates approval pages | Same signal-table issue. |
 | Notifications | `notifications.location_id`, `notification_reads.user_id` | Refetches notification domain | Exposes business activity/read-state metadata; backend event stream required. |
 | Staff presence | `staff_presence.location_id` | Refetches active staff | Presence is sensitive; backend stream required while heartbeat remains time-based. |
-| Transaction history | `transaction_history.location_id` | Invalidates history/dashboard/forecasting | Backend invalidation event only; client then invokes authorized RPC/API. |
+| Transaction history | `transaction_history.location_id` | Invalidates history/dashboard | Backend invalidation event only; client then invokes authorized RPC/API. |
 | Map | `locations.id` | Safe-boundary canonical reload | Backend invalidation; preserve dirty-draft protection. |
 | Store access | `store_access_settings.location_id` | Refreshes access schedule | Backend invalidation or signed-in polling at safe boundaries; login preflight remains a separate minimal endpoint. |
 | Runtime settings | `threshold.id`, all `measurements`, `store_settings.location_id` | Refetches domain settings | Global table events leak activity; backend invalidation. |
@@ -152,8 +150,4 @@ captured exact grant/policy manifest, not blanket grants.
 - Logged-out password recovery needs a server-side challenge delivery and
   verification service.
 - Storage upload/delete authorization needs isolated bucket-policy tests.
-- Five malformed completed-order snapshots remain preserved and unresolved;
-  forecasting must fail closed for affected intervals.
-- Canonical supplier, purchase-order, safety-stock, and availability-history
-  sources remain undefined.
 

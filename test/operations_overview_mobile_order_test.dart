@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inventory_plus/data/inventory.dart';
@@ -41,80 +40,76 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'sales chart shows the selected hour and running total on hover',
-    (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('sales card labels hourly cash and GCash bars without hovering', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-      final now = DateTime.now();
-      final orders = [
-        CustomerOrder(
-          id: 'early',
-          items: const [],
-          status: 'completed',
-          createdAt: DateTime(now.year, now.month, now.day),
-          totalAmount: 50,
-        ),
-        CustomerOrder(
-          id: 'latest',
-          items: const [],
-          status: 'completed',
-          createdAt: DateTime(now.year, now.month, now.day, now.hour),
-          totalAmount: 123.45,
-        ),
-      ];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: OperationsOverview(
-              name: 'Admin',
-              orders: orders,
-              items: const [],
-              approvals: const [],
-              approvalCount: 0,
-              presence: null,
-              onOrders: () {},
-              onApprovals: () {},
-              onInventory: () {},
-              onStaff: () {},
-              onPayments: () {},
-            ),
+    final now = DateTime.now();
+    final orders = [
+      CustomerOrder(
+        id: 'early',
+        items: const [],
+        status: 'completed',
+        createdAt: DateTime(now.year, now.month, now.day),
+        totalAmount: 50,
+      ),
+      CustomerOrder(
+        id: 'latest',
+        items: const [],
+        status: 'completed',
+        createdAt: DateTime(now.year, now.month, now.day, now.hour),
+        totalAmount: 123.45,
+        paymentMode: 'gcash',
+      ),
+      CustomerOrder(
+        id: 'latest-cash',
+        items: const [],
+        status: 'completed',
+        createdAt: DateTime(now.year, now.month, now.day, now.hour),
+        totalAmount: 20,
+        paymentMode: 'cash',
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OperationsOverview(
+            name: 'Admin',
+            orders: orders,
+            items: const [],
+            approvals: const [],
+            approvalCount: 0,
+            presence: null,
+            onOrders: () {},
+            onApprovals: () {},
+            onInventory: () {},
+            onStaff: () {},
+            onPayments: () {},
           ),
         ),
-      );
+      ),
+    );
 
-      final plot = find.byKey(const ValueKey('sales-chart-hover-region'));
-      final bounds = tester.getRect(plot);
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      addTearDown(mouse.removePointer);
-      await mouse.addPointer(
-        location: Offset(bounds.right + 10, bounds.center.dy),
-      );
-      await mouse.moveTo(Offset(bounds.right - 1, bounds.center.dy));
-      await tester.pump();
-
-      expect(find.byKey(const ValueKey('sales-chart-tooltip')), findsOneWidget);
-      expect(find.text('Running total: ₱173.45'), findsOneWidget);
-      final selectedHour = now.hour == 0 ? 1 : now.hour;
-      final displayHour = selectedHour % 12 == 0 ? 12 : selectedHour % 12;
-      expect(
-        find.text('$displayHour ${selectedHour < 12 ? 'AM' : 'PM'}'),
-        findsWidgets,
-      );
-
-      if (now.hour > 0) {
-        await mouse.moveTo(Offset(bounds.left + 1, bounds.center.dy));
-        await tester.pump();
-        expect(find.text('Running total: ₱50.00'), findsOneWidget);
-      }
-
-      await mouse.moveTo(Offset(bounds.right + 10, bounds.center.dy));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('sales-chart-tooltip')), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
+    expect(find.byKey(const ValueKey('hourly-sales-bars')), findsOneWidget);
+    expect(
+      find.byKey(ValueKey('hourly-sales-cash-${now.hour}')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('hourly-sales-gcash-${now.hour}')),
+      findsOneWidget,
+    );
+    final label = tester.widget<Text>(
+      find.byKey(ValueKey('hourly-sales-value-${now.hour}')),
+    );
+    expect(label.data, now.hour == 0 ? '₱193.45' : '₱143.45');
+    if (now.hour > 0) {
+      expect(find.text('₱50'), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
 }

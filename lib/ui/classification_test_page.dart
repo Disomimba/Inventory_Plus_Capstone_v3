@@ -6,7 +6,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../data/inventory.dart';
 import '../logic/inventory_controller.dart';
 import '../services/classification_api_service.dart';
-import '../services/forecasting_api_service.dart';
 
 enum _ClassificationMode { existingInventory, newProduct }
 
@@ -144,7 +143,7 @@ class _ClassificationTestPageState extends State<ClassificationTestPage> {
       );
       if (!mounted) return;
       setState(() => _result = result);
-    } on ForecastApiException catch (error) {
+    } on ClassificationApiException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
     } catch (_) {

@@ -11,20 +11,16 @@ import 'widgets/app_toast.dart';
 import 'widgets/history_pagination_footer.dart';
 import '../services/app_error_mapper.dart';
 import '../services/app_logger.dart';
-import '../services/restock_recommendation_tracking_service.dart';
-import '../services/forecasting_api_service.dart';
 
 class ApprovalCenterPage extends StatefulWidget {
   const ApprovalCenterPage({
     super.key,
     required this.controller,
     this.onPendingCountChanged,
-    this.restockTrackingCoordinator,
   });
 
   final InventoryController controller;
   final ValueChanged<int>? onPendingCountChanged;
-  final RestockRecommendationTrackingCoordinator? restockTrackingCoordinator;
 
   @override
   State<ApprovalCenterPage> createState() => _ApprovalCenterPageState();
@@ -41,7 +37,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
   final Set<String> _viewedRequests = <String>{};
   final Map<String, Future<String?>> _proofUrls = <String, Future<String?>>{};
   final Map<String, Future<({double onHand, double after, double change})?>>
-      _approvedStockReads = {};
+  _approvedStockReads = {};
   Map<InventoryApprovalStatus, int> _summary = <InventoryApprovalStatus, int>{};
   int _page = 1;
   bool _loading = true;
@@ -55,16 +51,6 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
   DateTime? _requestedFrom;
   DateTime? _requestedBefore;
   final TextEditingController _inlineNote = TextEditingController();
-  ForecastApiClient? _trackingApi;
-  final Map<String, Future<ApprovalRecommendationTracking>> _approvalTrackingReads = {};
-  RestockRecommendationTrackingCoordinator get _trackingCoordinator =>
-      widget.restockTrackingCoordinator ??
-      RestockRecommendationTrackingCoordinator(
-        api: _trackingApi ??= ForecastApiClient.fromEnvironment());
-  ({int recommendationId, String transactionId, String locationId,
-    double quantity})? _pendingReceiptMatch;
-  String? _trackingNotice;
-  bool _matchingReceipt = false;
   AppToastLoadingHandle? _approvalLoadingToast;
 
   void _dismissApprovalLoadingToast() {
@@ -102,153 +88,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
     unawaited(_subscription?.cancel());
     _inlineNote.dispose();
     _approvedStockReads.clear();
-    _trackingApi?.close();
     super.dispose();
-  }
-
-  Future<void> _retryReceiptMatch() async {
-    final pending = _pendingReceiptMatch;
-    if (pending == null || _matchingReceipt ||
-        pending.locationId != widget.controller.activeLocationId) return;
-    setState(() => _matchingReceipt = true);
-    final matchingTimer = Stopwatch()..start();
-    try {
-      await _trackingCoordinator.api.matchRecommendationReceipt(
-        recommendationId: pending.recommendationId,
-        locationId: pending.locationId,
-        sessionToken: widget.controller.currentSessionToken,
-        transactionHistoryId: pending.transactionId,
-        allocatedInventoryQuantity: pending.quantity,
-      );
-      if (mounted) setState(() {
-        _pendingReceiptMatch = null;
-        _trackingNotice = null;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _trackingNotice =
-          'Approved — receipt matching remains pending. Retry tracking only.');
-    } finally {
-      AppLogger.debug('[ApprovalTiming] receipt_matching=${matchingTimer.elapsedMilliseconds}ms');
-      if (mounted) setState(() {
-        _approvalTrackingReads.clear();
-        _matchingReceipt = false;
-      });
-    }
-  }
-
-  Future<ApprovalRecommendationTracking> _loadApprovalTracking(
-      InventoryApprovalRequest request) {
-    final key = '${request.locationId}|${request.id}';
-    return _approvalTrackingReads.putIfAbsent(key, () => Future.sync(() =>
-        _trackingCoordinator.api.loadApprovalRecommendationTracking(
-          requestId: request.id,
-          locationId: request.locationId,
-          sessionToken: widget.controller.currentSessionToken,
-        )));
-  }
-
-  Future<void> _recoverReceiptMatch(InventoryApprovalRequest request) async {
-    if (_matchingReceipt || _reviewing.isNotEmpty) return;
-    setState(() => _matchingReceipt = true);
-    try {
-      final verified = request;
-      if (verified.type != InventoryApprovalType.restock ||
-          verified.status != InventoryApprovalStatus.approved ||
-          verified.locationId != widget.controller.activeLocationId ||
-          verified.transactionId == null) {
-        throw StateError('Approval outcome is not confirmed. No receipt was matched.');
-      }
-      _approvalTrackingReads.remove('${request.locationId}|${request.id}');
-      final tracking = await _loadApprovalTracking(verified);
-      if (!tracking.approvalConfirmed || tracking.transactionId == null ||
-          tracking.approvedQuantity == null) {
-        throw StateError('Approval outcome is uncertain. No receipt was matched.');
-      }
-      if (!tracking.snapshotExists || tracking.recommendationId == null) {
-        throw StateError('Forecast tracking unavailable: no pre-approval snapshot exists.');
-      }
-      if (tracking.reconciledAt != null) {
-        throw StateError('This recommendation is already reconciled. Receipt matching is closed.');
-      }
-      final result = await _trackingCoordinator.api.matchRecommendationReceipt(
-        recommendationId: tracking.recommendationId!,
-        locationId: verified.locationId,
-        sessionToken: widget.controller.currentSessionToken,
-        transactionHistoryId: tracking.transactionId!,
-        allocatedInventoryQuantity: tracking.approvedQuantity!,
-      );
-      if (mounted) AppToast.success(context, result.reused
-          ? 'This stock-in receipt was already matched.'
-          : 'Stock-in receipt matched to saved recommendation.');
-    } catch (error) {
-      if (mounted) AppToast.error(context,
-          error is StateError ? error.message.toString() :
-          'Receipt matching is pending. Refresh tracking before retrying.');
-    } finally {
-      _approvalTrackingReads.remove('${request.locationId}|${request.id}');
-      if (mounted) setState(() => _matchingReceipt = false);
-    }
-  }
-
-  Widget _approvalTrackingStatus(InventoryApprovalRequest request) {
-    if (request.type != InventoryApprovalType.restock ||
-        request.status != InventoryApprovalStatus.approved) {
-      return const SizedBox.shrink();
-    }
-    return StatefulBuilder(builder: (context, refreshLocal) =>
-      FutureBuilder<ApprovalRecommendationTracking>(
-      future: _loadApprovalTracking(request),
-      builder: (context, snapshot) {
-        final tracking = snapshot.data;
-        final message = snapshot.hasError
-            ? 'Forecast tracking status unavailable. Refresh to check again.'
-            : tracking == null
-                ? 'Checking forecast tracking...'
-                : !tracking.approvalConfirmed
-                    ? 'Approval outcome is not confirmed. No receipt can be matched.'
-                : !tracking.snapshotExists
-                    ? 'Forecast tracking unavailable: no pre-approval snapshot exists.'
-                    : tracking.reconciledAt != null
-                            ? 'Recommendation was reconciled without this receipt. Receipt matching is closed.'
-                        : tracking.receiptCount > 0
-                            ? 'Recommendation has matched receipt evidence. Verify this approval receipt if tracking is pending.'
-                            : 'Approved restock has a saved recommendation. Receipt matching is pending or not yet verified.';
-        return Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text(message, style: const TextStyle(fontSize: 12,
-                  color: Color(0xFF766C66))),
-              if (tracking?.snapshotExists == true &&
-                  tracking!.approvalConfirmed &&
-                  tracking.reconciledAt == null &&
-                  tracking.transactionId != null &&
-                  tracking.approvedQuantity != null)
-                TextButton(
-                  onPressed: _matchingReceipt ? null :
-                      () async {
-                        await _recoverReceiptMatch(request);
-                        if (context.mounted) refreshLocal(() {});
-                      },
-                  child: Text(_matchingReceipt ? 'Matching...' :
-                      'Verify / match original receipt'),
-                ),
-              if (snapshot.hasError)
-                TextButton(
-                  onPressed: () {
-                    _approvalTrackingReads.remove('${request.locationId}|${request.id}');
-                    refreshLocal(() {});
-                  },
-                  child: const Text('Refresh tracking'),
-                ),
-            ],
-          ),
-        );
-      },
-    ));
   }
 
   void _acceptSnapshot(InventoryApprovalPage value) {
@@ -792,14 +632,8 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
     if (confirmed != true || !mounted || _reviewing.isNotEmpty) return;
 
     final reviewTimer = Stopwatch()..start();
-    var completedRestockApproval = false;
-    setState(() {
-      _reviewing.add(request.id);
-      _trackingNotice = null;
-    });
-    _approvalLoadingToast = AppToast.loading(context,
-      approve && request.type == InventoryApprovalType.restock
-        ? 'Preparing forecast evidence...' : 'Processing request...');
+    setState(() => _reviewing.add(request.id));
+    _approvalLoadingToast = AppToast.loading(context, 'Processing request...');
     try {
       await WidgetsBinding.instance.endOfFrame;
       if (approve) {
@@ -807,81 +641,20 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
             request.status == InventoryApprovalStatus.pending) {
           final activeLocationId = widget.controller.activeLocationId;
           if (activeLocationId == null) {
-            throw StateError('An active store is required for restock approval.');
+            throw StateError(
+              'An active store is required for restock approval.',
+            );
           }
           if (request.locationId != activeLocationId) {
             throw StateError('The request belongs to another store.');
           }
-          RestockRecommendationTrackingCoordinator? coordinator;
-          try {
-            coordinator = _trackingCoordinator;
-          } catch (_) {
-            // A missing forecast API configuration must not block approval.
-          }
-          final AutomaticRestockTrackingResult result;
-          if (coordinator == null) {
-            _approvalLoadingToast?.update('Approving restock...');
-            final approved = await widget.controller.approveInventoryApprovalRequest(
-              request.id, reviewNote: reviewNote);
-            result = AutomaticRestockTrackingResult(
-              approvedRequest: approved,
-              snapshotReused: false,
-              receiptMatched: false,
-              allocationReused: false,
-              trackingUnavailableReason: 'Forecast API is not configured.',
-            );
-          } else {
-            result = await coordinator.approveAndTrack(
-              request: request,
-              locationId: activeLocationId,
-              sessionToken: widget.controller.currentSessionToken,
-              approveRestock: () => widget.controller.approveInventoryApprovalRequest(
-                request.id, reviewNote: reviewNote),
-              onStage: (stage) {
-                if (mounted) _approvalLoadingToast?.update('$stage...');
-              },
-              onStageDuration: (stage, milliseconds) => AppLogger.debug(
-                '[ApprovalTiming] $stage=${milliseconds}ms'),
-              deferReceiptMatch: true,
-            );
-          }
-          if (result.approvedRequest.status != InventoryApprovalStatus.approved) {
-            throw StateError('Approval not completed.');
-          }
-          completedRestockApproval = true;
-          if (mounted) {
-            setState(() {
-              if (result.recommendationId != null &&
-                  result.approvedRequest.transactionId != null) {
-                _pendingReceiptMatch = (
-                  recommendationId: result.recommendationId!,
-                  transactionId: result.approvedRequest.transactionId!,
-                  locationId: request.locationId,
-                  quantity: request.quantity,
-                );
-              } else {
-                _pendingReceiptMatch = null;
-              }
-            });
-            if (_pendingReceiptMatch != null) {
-              _approvalLoadingToast?.update('Matching stock-in receipt...');
-              await _retryReceiptMatch().timeout(const Duration(milliseconds: 400),
-                onTimeout: () {});
-            }
-            _dismissApprovalLoadingToast();
-            if (mounted) AppToast.success(context,
-              _pendingReceiptMatch == null && result.recommendationId != null
-                  ? 'Approved and tracked.'
-                  : result.recommendationId == null
-                    ? 'Approved — forecast tracking unavailable.'
-                    : 'Approved — receipt matching pending.');
-          }
-        } else {
-          await widget.controller.approveInventoryApprovalRequest(
-            request.id, reviewNote: reviewNote);
-          _dismissApprovalLoadingToast();
-          if (mounted) AppToast.success(context, 'Request approved.');
         }
+        await widget.controller.approveInventoryApprovalRequest(
+          request.id,
+          reviewNote: reviewNote,
+        );
+        _dismissApprovalLoadingToast();
+        if (mounted) AppToast.success(context, 'Request approved.');
       } else {
         await widget.controller.rejectInventoryApprovalRequest(
           request.id,
@@ -901,16 +674,19 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         _approvalLoadingToast?.update('Verifying approval status...');
         InventoryApprovalRequest? verified;
         try {
-          verified = await widget.controller.verifyInventoryApprovalOutcome(request.id);
+          verified = await widget.controller.verifyInventoryApprovalOutcome(
+            request.id,
+          );
         } catch (_) {}
         if (!mounted) return;
         _dismissApprovalLoadingToast();
-        final message = verified?.status == InventoryApprovalStatus.approved &&
+        final message =
+            verified?.status == InventoryApprovalStatus.approved &&
                 verified?.transactionId != null
-            ? 'Approved — forecast tracking unavailable. Verify the receipt; do not approve again.'
+            ? 'Approved — verify the receipt; do not approve again.'
             : verified?.status == InventoryApprovalStatus.pending
-              ? 'Approval not completed. Review the request before trying again.'
-              : 'Approval outcome uncertain — verify status before any retry.';
+            ? 'Approval not completed. Review the request before trying again.'
+            : 'Approval outcome uncertain — verify status before any retry.';
         if (verified?.status == InventoryApprovalStatus.approved) {
           AppToast.success(context, message);
         } else {
@@ -918,17 +694,21 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         }
       } else if (mounted) {
         _dismissApprovalLoadingToast();
-        AppToast.error(context,
-          AppErrorMapper.message(error, fallback: AppErrorCategory.dataSave));
+        AppToast.error(
+          context,
+          AppErrorMapper.message(error, fallback: AppErrorCategory.dataSave),
+        );
       }
     } finally {
       _dismissApprovalLoadingToast();
-      AppLogger.debug('[ApprovalTiming] total_review=${reviewTimer.elapsedMilliseconds}ms');
+      AppLogger.debug(
+        '[ApprovalTiming] total_review=${reviewTimer.elapsedMilliseconds}ms',
+      );
       if (mounted) {
         setState(() {
           _reviewing.remove(request.id);
         });
-        if (!completedRestockApproval) await _load(force: true);
+        await _load(force: true);
       }
     }
   }
@@ -1239,11 +1019,12 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
       child: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final compact = constraints.maxWidth < 1150;
-            final mobile = constraints.maxWidth < 700;
-            if (!mobile && selected != null) _viewedRequests.add(selected.id);
-            final horizontalPadding = compact ? 16.0 : 32.0;
-            return SingleChildScrollView(
+            final showDetailSheet = constraints.maxWidth < 1150;
+            if (!showDetailSheet && selected != null) {
+              _viewedRequests.add(selected.id);
+            }
+            final horizontalPadding = showDetailSheet ? 16.0 : 32.0;
+            return Padding(
               padding: EdgeInsets.fromLTRB(
                 horizontalPadding,
                 34,
@@ -1271,54 +1052,45 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                       fontFamily: _font,
                     ),
                   ),
-                  if (_trackingNotice != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF7ED),
-                        border: Border.all(color: const Color(0xFFFED7AA)),
-                        borderRadius: BorderRadius.circular(10)),
-                      child: Wrap(spacing: 10, runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(_trackingNotice!, style: const TextStyle(
-                            fontSize: 13, color: Color(0xFF7C2D12), fontFamily: _font)),
-                          if (_pendingReceiptMatch != null)
-                            TextButton(onPressed: _matchingReceipt ? null : _retryReceiptMatch,
-                              child: Text(_matchingReceipt
-                                ? 'Matching receipt…' : 'Retry receipt matching')),
-                        ])),
-                  ],
                   const SizedBox(height: 28),
-                  if (mobile)
-                    _approvalList(records, snapshot, mobile: true)
-                  else if (compact)
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _approvalList(records, snapshot),
-                        const SizedBox(height: 18),
-                        if (selected != null) _approvalDetail(selected),
-                      ],
-                    )
-                  else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: 440,
-                          child: _approvalList(records, snapshot),
-                        ),
-                        const SizedBox(width: 24),
-                        Expanded(
-                          child: selected == null
-                              ? _emptyDetail()
-                              : _approvalDetail(selected),
-                        ),
-                      ],
-                    ),
+                  Expanded(
+                    child: showDetailSheet
+                        ? SingleChildScrollView(
+                            primary: false,
+                            child: _approvalList(
+                              records,
+                              snapshot,
+                              mobile: true,
+                            ),
+                          )
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(
+                                width: 440,
+                                child: SingleChildScrollView(
+                                  key: PageStorageKey(
+                                    'approval-list-${_status.name}-$_page-$_dateFilter-${_typeFilter?.name}',
+                                  ),
+                                  primary: false,
+                                  child: _approvalList(records, snapshot),
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  key: ValueKey(
+                                    'approval-detail-${selected?.id ?? 'empty'}',
+                                  ),
+                                  primary: false,
+                                  child: selected == null
+                                      ? _emptyDetail()
+                                      : _approvalDetail(selected),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
                 ],
               ),
             );
@@ -1422,8 +1194,8 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                   child: Text(
                     _typeFilter == null
                         ? _dateFilter == 'All time'
-                            ? 'No ${_status.label.toLowerCase()} requests.'
-                            : 'No ${_status.label.toLowerCase()} requests for $_dateFilter.'
+                              ? 'No ${_status.label.toLowerCase()} requests.'
+                              : 'No ${_status.label.toLowerCase()} requests for $_dateFilter.'
                         : 'No ${_typeFilter!.label.toLowerCase()} requests on this page.',
                     style: const TextStyle(
                       color: Color(0xFF827872),
@@ -1928,7 +1700,6 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         if (request.status != InventoryApprovalStatus.pending) ...[
           const SizedBox(height: 12),
           _decisionBanner(request),
-          _approvalTrackingStatus(request),
         ],
       ],
     ),
@@ -2028,12 +1799,6 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
               ? _discountApprovalBody(request)
               : _inventoryApprovalBody(request),
         ),
-        if (request.type == InventoryApprovalType.restock &&
-            request.status == InventoryApprovalStatus.approved)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-            child: _approvalTrackingStatus(request),
-          ),
         if (request.status == InventoryApprovalStatus.pending) ...[
           const Divider(height: 1, color: Color(0xFFE8E2DC)),
           Padding(
@@ -2343,9 +2108,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                             : const Color(0xFFD11A1A),
                       ),
                     ),
-                    Expanded(
-                      child: _approvalStockMetric(request, after: true),
-                    ),
+                    Expanded(child: _approvalStockMetric(request, after: true)),
                   ],
                 ),
               ),
@@ -2395,23 +2158,31 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
     return request.type == InventoryApprovalType.restock ? 'Add' : 'Remove';
   }
 
-  Widget _approvalStockMetric(InventoryApprovalRequest request,
-      {required bool after}) {
+  Widget _approvalStockMetric(
+    InventoryApprovalRequest request, {
+    required bool after,
+  }) {
     if (request.status == InventoryApprovalStatus.pending) {
-      return _metric(after ? 'If approved' : 'On hand',
-          _qty(after ? request.resultingStock : request.currentStock));
+      return _metric(
+        after ? 'If approved' : 'On hand',
+        _qty(after ? request.resultingStock : request.currentStock),
+      );
     }
     if (request.status == InventoryApprovalStatus.rejected) {
-      return _metric(after ? 'After' : 'At request',
-          after ? 'Not applied' : _qty(request.stockAtRequest));
+      return _metric(
+        after ? 'After' : 'At request',
+        after ? 'Not applied' : _qty(request.stockAtRequest),
+      );
     }
     final transactionId = request.transactionId;
     if (transactionId == null || transactionId.isEmpty) {
       return _metric(after ? 'After' : 'On hand', 'Unavailable');
     }
     final key = '${request.locationId}|${request.id}|$transactionId';
-    final future = _approvedStockReads.putIfAbsent(key,
-        () => widget.controller.loadApprovedInventoryStock(request));
+    final future = _approvedStockReads.putIfAbsent(
+      key,
+      () => widget.controller.loadApprovedInventoryStock(request),
+    );
     if (_approvedStockReads.length > 64) {
       _approvedStockReads.remove(_approvedStockReads.keys.first);
     }
@@ -2419,12 +2190,14 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
       future: future,
       builder: (context, snapshot) {
         final balance = snapshot.data;
-        return _metric(after ? 'After' : 'On hand',
-            snapshot.connectionState == ConnectionState.waiting
-                ? 'Loading...'
-                : balance == null
-                    ? 'Unavailable'
-                    : _qty(after ? balance.after : balance.onHand));
+        return _metric(
+          after ? 'After' : 'On hand',
+          snapshot.connectionState == ConnectionState.waiting
+              ? 'Loading...'
+              : balance == null
+              ? 'Unavailable'
+              : _qty(after ? balance.after : balance.onHand),
+        );
       },
     );
   }

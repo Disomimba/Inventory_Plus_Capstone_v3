@@ -24,7 +24,6 @@ void main() {
       MainSection.dashboard,
       MainSection.ordersActivity,
       MainSection.analytics,
-      MainSection.forecasting,
       MainSection.pos,
       MainSection.inventory,
       MainSection.approvals,

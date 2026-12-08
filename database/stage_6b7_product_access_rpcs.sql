@@ -3,48 +3,6 @@
 
 begin;
 
-create or replace function public.forecast_product_snapshot_v1(
-  p_session_token text,
-  p_product_id uuid
-) returns jsonb
-language plpgsql
-stable
-security definer
-set search_path = public, private, extensions, pg_temp
-as $$
-declare
-  v_session record;
-begin
-  select * into v_session
-  from private.require_app_session_v1(p_session_token);
-  if not found then
-    raise exception 'invalid_or_expired_session' using errcode = '28000';
-  end if;
-  if v_session.role <> 'admin' then
-    raise exception 'admin_required' using errcode = '42501';
-  end if;
-
-  return (
-    select jsonb_build_object(
-      'id', product_row.id,
-      'sku', product_row.sku,
-      'product_name', product_row.product_name,
-      'unit', product_row.unit,
-      'product_quantity', product_row.product_quantity,
-      'max_quantity', product_row.max_quantity,
-      'location_id', product_row.location_id,
-      'created_at', product_row.created_at,
-      'updated_at', product_row.updated_at,
-      'is_active', product_row.is_active
-    )
-    from public.products product_row
-    where product_row.id = p_product_id
-      and product_row.location_id = v_session.location_id
-      and product_row.is_active
-  );
-end;
-$$;
-
 create or replace function public.product_details_update_v1(
   p_session_token text,
   p_product_id uuid,
@@ -328,14 +286,12 @@ begin
 end;
 $$;
 
-revoke all on function public.forecast_product_snapshot_v1(text, uuid) from public, authenticated;
 revoke all on function public.product_details_update_v1(text, uuid, text, text, numeric, text, text, text, text, text, text, text, text, numeric) from public, authenticated;
 revoke all on function public.product_set_active_v1(text, uuid, boolean) from public, authenticated;
 revoke all on function public.product_delete_inactive_v1(text, uuid) from public, authenticated;
 revoke all on function public.product_shelf_bin_update_v1(text, uuid, text, text) from public, authenticated;
 revoke all on function public.product_map_assignment_v1(text, uuid, text) from public, authenticated;
 
-grant execute on function public.forecast_product_snapshot_v1(text, uuid) to anon, service_role;
 grant execute on function public.product_details_update_v1(text, uuid, text, text, numeric, text, text, text, text, text, text, text, text, numeric) to anon, service_role;
 grant execute on function public.product_set_active_v1(text, uuid, boolean) to anon, service_role;
 grant execute on function public.product_delete_inactive_v1(text, uuid) to anon, service_role;

@@ -110,11 +110,6 @@ begin
       into v_found;
     if v_found then raise exception 'An imported order has a staff scan'; end if;
   end if;
-  if to_regclass('public.forecast_replenishment_configs') is not null then
-    execute 'select exists (select 1 from public.forecast_replenishment_configs x join _undo_products p on p.id=x.product_id)'
-      into v_found;
-    if v_found then raise exception 'An imported product has a replenishment configuration'; end if;
-  end if;
   if to_regclass('public.approval_requests') is not null then
     execute 'select exists (select 1 from public.approval_requests x join _undo_orders o on o.id=x.used_order_id)'
       into v_found;

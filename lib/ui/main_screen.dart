@@ -13,7 +13,6 @@ import 'package:inventory_plus/notifications/notification_provider.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../data/inventory.dart';
-import '../data/ai_insights_service.dart';
 import '../logic/inventory_controller.dart';
 import '../logic/helper_assignment.dart';
 import '../logic/staff_management.dart';
@@ -25,13 +24,10 @@ import '../services/export_reminder_service.dart';
 import '../services/report_export_controller.dart';
 import '../services/app_error_mapper.dart';
 import '../services/app_logger.dart';
-import '../services/forecasting_api_service.dart';
-import '../services/restock_recommendation_tracking_service.dart';
 import '../login/session_storage.dart';
 import 'dashboard_page.dart';
 import 'approval_center_page.dart';
 import 'analytics_page.dart';
-import 'forecasting_page.dart';
 import 'inventory_page.dart';
 import 'inventory_redesign.dart' show showInventoryItemDetails;
 import 'qr_labels_preview_dialog.dart';
@@ -80,24 +76,6 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
-  final AIInsightsService _aiInsightsService = AIInsightsService();
-  ForecastApiClient? _forecastApiClient;
-  RestockRecommendationTrackingCoordinator? _restockTrackingCoordinator;
-
-  ForecastingApiService? get _configuredForecastApi {
-    try {
-      return _forecastApiClient ??= ForecastApiClient.fromEnvironment();
-    } on ForecastApiException {
-      return null;
-    }
-  }
-
-  RestockRecommendationTrackingCoordinator? get _configuredRestockTracking {
-    final api = _configuredForecastApi;
-    if (api == null) return null;
-    return _restockTrackingCoordinator ??=
-        RestockRecommendationTrackingCoordinator(api: api);
-  }
   int? _currentIndex;
   String _txTargetTab = 'Sales History';
   String _ordersActivityTab = 'Orders';
@@ -335,7 +313,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     _notificationController?.dispose();
     _orderAutoAssignmentService?.dispose();
     _staffPresenceService?.dispose();
-    _forecastApiClient?.close();
     widget.controller.onRestockRecorded = null;
     widget.controller.onApprovalRequestChanged = null;
     super.dispose();
@@ -441,7 +418,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         MainSection.dashboard => 'Dashboard',
         MainSection.ordersActivity => 'Orders & activity',
         MainSection.analytics => 'Analytics',
-        MainSection.forecasting => 'Forecasting',
         MainSection.pos => 'Cash Monitor',
         MainSection.inventory => 'Inventory',
         MainSection.approvals => 'Approval Center',
@@ -2397,8 +2373,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
         final int analyticsIndex = isAdmin ? pageIndex++ : -1;
 
-        final int forecastingIndex = isAdmin ? pageIndex++ : -1;
-
         final int posIndex = (isCashier || isAdmin) ? pageIndex++ : -1;
 
         final int cashierRequestsIndex = isCashier ? pageIndex++ : -1;
@@ -2427,7 +2401,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           pages.add(
             DashboardPage(
               controller: widget.controller,
-              aiService: _aiInsightsService,
               isActive: _currentIndex == dashboardIndex,
               onViewTransactions: () {
                 _selectMainIndex(
@@ -2447,14 +2420,10 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                   updateState: () => _ordersActivityTab = 'Stock movements',
                 );
               },
-              onOpenForecasting: () {
-                _selectMainIndex(forecastingIndex);
-              },
               onOpenApprovals: () => _selectMainIndex(approvalsIndex),
               onOpenInventory: () => _selectMainIndex(inventoryIndex),
               onOpenStaff: () => _selectMainIndex(performanceIndex),
               staffPresence: _staffPresenceService,
-              forecastApi: _configuredForecastApi,
             ),
           );
 
@@ -2475,15 +2444,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
               isActive: _currentIndex == analyticsIndex,
               onOpenInventory: () => _selectMainIndex(inventoryIndex),
               onExported: _scanExportReminderNotifications,
-            ),
-          );
-
-          pages.add(
-            ForecastingPage(
-              controller: widget.controller,
-              aiService: _aiInsightsService,
-              forecastApi: _configuredForecastApi,
-              isActive: _currentIndex == forecastingIndex,
             ),
           );
         }
@@ -2553,7 +2513,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           pages.add(
             ApprovalCenterPage(
               controller: widget.controller,
-              restockTrackingCoordinator: _configuredRestockTracking,
               onPendingCountChanged: (count) {
                 if (mounted && count != _pendingApprovalCount) {
                   setState(() => _pendingApprovalCount = count);
@@ -2648,7 +2607,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                   dashboardIndex: dashboardIndex,
                   ordersActivityIndex: ordersActivityIndex,
                   analyticsIndex: analyticsIndex,
-                  forecastingIndex: forecastingIndex,
                   inventoryIndex: inventoryIndex,
                   approvalsIndex: approvalsIndex,
                   performanceIndex: performanceIndex,
@@ -3543,12 +3501,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
               LucideIcons.trendingUp,
               'Analytics',
             ),
-            _adminDrawerItem(
-              drawerContext,
-              MainSection.forecasting,
-              LucideIcons.chartNoAxesCombined,
-              'Forecasting',
-            ),
             const SizedBox(height: 16),
             _adminDrawerHeading('Administration'),
             _adminDrawerItem(
@@ -3660,7 +3612,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     required int dashboardIndex,
     required int ordersActivityIndex,
     required int analyticsIndex,
-    required int forecastingIndex,
     required int inventoryIndex,
     required int approvalsIndex,
     required int performanceIndex,
@@ -3739,11 +3690,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                       analyticsIndex,
                       LucideIcons.trendingUp,
                       'Analytics',
-                    ),
-                    _buildSidebarItem(
-                      forecastingIndex,
-                      LucideIcons.chartNoAxesCombined,
-                      'Forecasting',
                     ),
                     const SizedBox(height: 16),
                     _sidebarHeading('Administration'),

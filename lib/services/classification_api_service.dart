@@ -2,9 +2,24 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
-import 'forecasting_api_service.dart';
+class ClassificationApiException implements Exception {
+  const ClassificationApiException(
+    this.message, {
+    this.statusCode,
+    this.isTimeout = false,
+  });
+
+  final String message;
+  final int? statusCode;
+  final bool isTimeout;
+
+  @override
+  String toString() => message;
+}
 
 enum HardwareClassificationEngine {
   existing('existing', 'Existing Classifier'),
@@ -38,7 +53,7 @@ class HardwareClassificationApiClient implements HardwareClassificationService {
     http.Client? client,
   }) {
     return HardwareClassificationApiClient(
-      baseUri: ForecastApiClient.resolveConfiguredBaseUri(),
+      baseUri: resolveConfiguredBaseUri(),
       client: client,
     );
   }
@@ -46,6 +61,35 @@ class HardwareClassificationApiClient implements HardwareClassificationService {
   final Uri _baseUri;
   final http.Client _client;
   final Duration timeout;
+
+  static Uri resolveConfiguredBaseUri({
+    String compileTimeUrl = const String.fromEnvironment(
+      'CLASSIFICATION_API_URL',
+    ),
+    String? dotenvUrl,
+    bool isWeb = kIsWeb,
+    Uri? pageUri,
+  }) {
+    final configured = compileTimeUrl.trim().isNotEmpty
+        ? compileTimeUrl.trim()
+        : (dotenvUrl ?? dotenv.env['CLASSIFICATION_API_URL'] ?? '').trim();
+    if (configured.isEmpty && isWeb) {
+      final origin = pageUri ?? Uri.base;
+      if (origin.hasAuthority &&
+          (origin.scheme == 'http' || origin.scheme == 'https')) {
+        return origin.resolve('/');
+      }
+    }
+    final uri = Uri.tryParse(configured);
+    if (uri == null ||
+        !uri.hasAuthority ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      throw const ClassificationApiException(
+        'Classification API is not configured. Set CLASSIFICATION_API_URL to an HTTP or HTTPS URL.',
+      );
+    }
+    return uri;
+  }
 
   @override
   Future<HardwareClassification> classify({
@@ -76,7 +120,7 @@ class HardwareClassificationApiClient implements HardwareClassificationService {
       final decoded = _decodeObject(response.body);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final detail = decoded?['detail']?.toString();
-        throw ForecastApiException(
+        throw ClassificationApiException(
           detail?.isNotEmpty == true
               ? detail!
               : 'Classification request failed (${response.statusCode}).',
@@ -85,22 +129,26 @@ class HardwareClassificationApiClient implements HardwareClassificationService {
       }
       final result = decoded?['result'];
       if (result is! Map) {
-        throw const ForecastApiException(
+        throw const ClassificationApiException(
           'Classification API returned invalid data.',
         );
       }
       return HardwareClassification.fromJson(Map<String, dynamic>.from(result));
     } on TimeoutException {
-      throw const ForecastApiException(
+      throw const ClassificationApiException(
         'Classification API timed out. Try again.',
         isTimeout: true,
       );
     } on SocketException {
-      throw const ForecastApiException('Classification API is unreachable.');
+      throw const ClassificationApiException(
+        'Classification API is unreachable.',
+      );
     } on http.ClientException {
-      throw const ForecastApiException('Classification API connection failed.');
+      throw const ClassificationApiException(
+        'Classification API connection failed.',
+      );
     } on FormatException {
-      throw const ForecastApiException(
+      throw const ClassificationApiException(
         'Classification API returned invalid data.',
       );
     }

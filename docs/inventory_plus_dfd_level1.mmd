@@ -23,7 +23,7 @@ flowchart LR
     P2([2.0 Process sales and payments])
     P3([3.0 Fulfill orders])
     P4([4.0 Manage inventory and stock requests])
-    P5([5.0 Generate reports and forecasts])
+    P5([5.0 Generate reports])
   end
 
   subgraph STORES[Data stores]
@@ -32,7 +32,6 @@ flowchart LR
     D3@{ shape: datastore, label: "D3 Orders" }
     D4@{ shape: datastore, label: "D4 Approval requests" }
     D5@{ shape: datastore, label: "D5 Transactions" }
-    D6@{ shape: datastore, label: "D6 Product forecasts" }
   end
 
   Admin -->|credentials and account changes| P1
@@ -71,16 +70,15 @@ flowchart LR
   P4 -->|request status| Helper
   P4 -->|request status| Bodegero
 
-  Admin -->|report and forecast criteria| P5
+  Admin -->|report criteria| P5
   D2 -->|inventory levels| P5
   D3 -->|order history| P5
   D5 -->|sales history| P5
-  P5 -->|forecast results| D6
-  P5 -->|dashboard and forecast views| Admin
+  P5 -->|dashboard and reports| Admin
 
   classDef external fill:#fff7ed,stroke:#c83d08,color:#1c1b1a
   classDef process fill:#ffffff,stroke:#c83d08,stroke-width:2px,color:#1c1b1a
   classDef store fill:#f8fafc,stroke:#64748b,color:#1c1b1a
   class Admin,Cashier,Helper,Bodegero external
   class P1,P2,P3,P4,P5 process
-  class D1,D2,D3,D4,D5,D6 store
+  class D1,D2,D3,D4,D5 store

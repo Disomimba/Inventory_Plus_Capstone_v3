@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/inventory.dart';
-import '../../logic/forecast_portfolio.dart';
 import '../../logic/inventory_approval.dart';
 import '../../logic/inventory_controller.dart' show StockStatus;
 import '../../logic/staff_availability.dart';
@@ -12,35 +11,6 @@ import '../../services/staff_presence_service.dart';
 import '../order_assignee_label.dart';
 import '../../logic/order_assignment_status.dart';
 import 'order_details_drawer.dart';
-
-/// What the Overview knows about the forecasting module's restock decisions.
-///
-/// Stock alerts only warn; these recommendations decide whether to restock
-/// and how many.
-class OverviewRestockRecommendations {
-  const OverviewRestockRecommendations.loading()
-    : isLoading = true,
-      isUnavailable = false,
-      totalCount = 0,
-      items = const <ReplenishmentPriority>[];
-
-  const OverviewRestockRecommendations.unavailable()
-    : isLoading = false,
-      isUnavailable = true,
-      totalCount = 0,
-      items = const <ReplenishmentPriority>[];
-
-  const OverviewRestockRecommendations.loaded({
-    required this.totalCount,
-    required this.items,
-  }) : isLoading = false,
-       isUnavailable = false;
-
-  final bool isLoading;
-  final bool isUnavailable;
-  final int totalCount;
-  final List<ReplenishmentPriority> items;
-}
 
 /// The admin landing page. All figures come from the current store snapshots.
 class OperationsOverview extends StatefulWidget {
@@ -60,8 +30,6 @@ class OperationsOverview extends StatefulWidget {
     this.orderUpdates,
     this.loadLoadingProof,
     this.stockStatusFor,
-    this.restockRecommendations,
-    this.onForecasting,
   });
 
   final String name;
@@ -82,10 +50,6 @@ class OperationsOverview extends StatefulWidget {
   /// Admin Low/Critical rule (same as the Inventory page). When null the
   /// overview falls back to the legacy "10 or fewer" warning.
   final StockStatus Function(InventoryItem item)? stockStatusFor;
-
-  /// Restocking module's decisions. Null hides the section.
-  final OverviewRestockRecommendations? restockRecommendations;
-  final VoidCallback? onForecasting;
 
   static const orange = Color(0xFFC83D08);
   static const ink = Color(0xFF171717);
@@ -281,13 +245,19 @@ class _OperationsOverviewState extends State<OperationsOverview> {
         const SizedBox(height: 15),
         Row(
           children: [
-            Expanded(child: _miniMetric('Cash', _money(cash))),
-            Expanded(child: _miniMetric('GCash', _money(gcash))),
+            Expanded(child: _miniMetric('Cash', _money(cash), orange)),
+            Expanded(
+              child: _miniMetric(
+                'GCash',
+                _money(gcash),
+                const Color(0xFFF5A400),
+              ),
+            ),
           ],
         ),
       ],
     );
-    final chart = _InteractiveSalesChart(orders: todayOrders);
+    final chart = _HourlySalesBars(orders: todayOrders);
     return _panel(
       Padding(
         padding: const EdgeInsets.all(21),
@@ -308,10 +278,20 @@ class _OperationsOverviewState extends State<OperationsOverview> {
     );
   }
 
-  Widget _miniMetric(String label, String value) => Column(
+  Widget _miniMetric(String label, String value, Color marker) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(label, style: const TextStyle(color: muted, fontSize: 13)),
+      Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: marker, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(label, style: const TextStyle(color: muted, fontSize: 13)),
+        ],
+      ),
       const SizedBox(height: 4),
       Text(
         value,
@@ -559,10 +539,6 @@ class _OperationsOverviewState extends State<OperationsOverview> {
     _ => const Color(0xFFDC2626),
   };
 
-  static String _quantity(double value) => value == value.roundToDouble()
-      ? value.toStringAsFixed(0)
-      : value.toStringAsFixed(2);
-
   Widget _caption(String text) => Align(
     alignment: Alignment.centerLeft,
     child: Padding(
@@ -574,309 +550,177 @@ class _OperationsOverviewState extends State<OperationsOverview> {
     ),
   );
 
-  Widget _restockSection() {
-    final recommendations = widget.restockRecommendations!;
-    final onForecasting = widget.onForecasting ?? () {};
-    final Widget body;
-    if (recommendations.isLoading) {
-      body = const Align(
-        alignment: Alignment.centerLeft,
-        child: SizedBox(
-          width: 16,
-          height: 16,
-          child: CircularProgressIndicator(strokeWidth: 2, color: muted),
-        ),
-      );
-    } else if (recommendations.isUnavailable) {
-      body = const Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          'Recommendations unavailable. Open Forecasting.',
-          style: TextStyle(color: muted),
-        ),
-      );
-    } else if (recommendations.items.isEmpty) {
-      body = const Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          'No restock needed right now',
-          style: TextStyle(color: muted),
-        ),
-      );
-    } else {
-      body = Column(
-        children: [
-          for (final row in recommendations.items.take(3))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 9),
-              child: InkWell(
-                key: ValueKey('overview-restock-${row.productId}'),
-                onTap: onForecasting,
-                child: Row(
-                  children: [
-                    Container(
-                      width: 35,
-                      height: 35,
-                      decoration: BoxDecoration(
-                        color: canvas,
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: line),
-                      ),
-                      child: const Icon(
-                        LucideIcons.packagePlus,
-                        size: 16,
-                        color: muted,
-                      ),
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            row.productName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: ink,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          Text(
-                            row.suggestedQuantity == null
-                                ? 'Quantity needs review'
-                                : 'Order ${_quantity(row.suggestedQuantity!)} ${row.inventoryUnit}',
-                            style: const TextStyle(color: muted, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    _badge(
-                      row.status == 'recommend_order'
-                          ? 'Restock suggested'
-                          : 'Review',
-                      row.status == 'recommend_order'
-                          ? const Color(0xFF15803D)
-                          : const Color(0xFFB7791F),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-      child: Column(
-        children: [
-          _sectionTitle(
-            'Restock recommendations'
-            '${recommendations.isLoading || recommendations.isUnavailable ? '' : ' · ${recommendations.totalCount}'}',
-            'Forecasting',
-            onForecasting,
-            compact: true,
-          ),
-          _caption(
-            'Decides whether to restock and how many, from the 28-day forecast.',
-          ),
-          const SizedBox(height: 9),
-          body,
-        ],
-      ),
-    );
-  }
-
   Widget _attention(List<({InventoryItem item, StockStatus status})> alerts) {
-    final recommended = <String, ReplenishmentPriority>{
-      for (final row
-          in widget.restockRecommendations?.items ??
-              const <ReplenishmentPriority>[])
-        row.productId: row,
-    };
     return _panel(
-    Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Needs your attention',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: ink,
-                ),
-              ),
-              if (widget.restockRecommendations != null) ...[
-                const SizedBox(height: 4),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 const Text(
-                  'Alerts warn you. Restock recommendations decide.',
-                  style: TextStyle(color: muted, fontSize: 12),
+                  'Needs your attention',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: ink,
+                  ),
                 ),
               ],
-            ],
+            ),
           ),
-        ),
-        const Divider(height: 1, color: line),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-          child: Column(
-            children: [
-              _sectionTitle(
-                'Approvals · $approvalCount',
-                'Review',
-                onApprovals,
-                compact: true,
-              ),
-              const SizedBox(height: 9),
-              if (approvals.isEmpty)
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'No pending approvals',
-                    style: TextStyle(color: muted),
-                  ),
-                )
-              else
-                ...approvals
-                    .take(3)
-                    .map(
-                      (a) => Padding(
-                        padding: const EdgeInsets.only(bottom: 7),
-                        child: InkWell(
-                          onTap: onApprovals,
+          const Divider(height: 1, color: line),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            child: Column(
+              children: [
+                _sectionTitle(
+                  'Approvals · $approvalCount',
+                  'Review',
+                  onApprovals,
+                  compact: true,
+                ),
+                const SizedBox(height: 9),
+                if (approvals.isEmpty)
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'No pending approvals',
+                      style: TextStyle(color: muted),
+                    ),
+                  )
+                else
+                  ...approvals
+                      .take(3)
+                      .map(
+                        (a) => Padding(
+                          padding: const EdgeInsets.only(bottom: 7),
+                          child: InkWell(
+                            onTap: onApprovals,
+                            child: Row(
+                              children: [
+                                _badge(
+                                  a.type.label,
+                                  a.type == InventoryApprovalType.restock
+                                      ? const Color(0xFF15803D)
+                                      : orange,
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    a.type == InventoryApprovalType.discount
+                                        ? '${a.discountDisplay} · ${a.requestedByName}'
+                                        : a.productName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: ink,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  _ago(a.requestedAt),
+                                  style: const TextStyle(
+                                    color: muted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: line),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+            child: Column(
+              children: [
+                _sectionTitle(
+                  'Stock alerts · ${alerts.length}',
+                  'Inventory',
+                  onInventory,
+                  compact: true,
+                ),
+                if (widget.stockStatusFor != null)
+                  _caption('Warning only: below your Low/Critical settings.'),
+                const SizedBox(height: 9),
+                if (alerts.isEmpty)
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Stock levels look good',
+                      style: TextStyle(color: muted),
+                    ),
+                  )
+                else
+                  ...alerts
+                      .take(3)
+                      .map(
+                        (alert) => Padding(
+                          padding: const EdgeInsets.only(bottom: 9),
                           child: Row(
                             children: [
-                              _badge(
-                                a.type.label,
-                                a.type == InventoryApprovalType.restock
-                                    ? const Color(0xFF15803D)
-                                    : orange,
+                              Container(
+                                width: 35,
+                                height: 35,
+                                decoration: BoxDecoration(
+                                  color: canvas,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(color: line),
+                                ),
+                                child: const Icon(
+                                  LucideIcons.package,
+                                  size: 16,
+                                  color: muted,
+                                ),
                               ),
                               const SizedBox(width: 9),
                               Expanded(
-                                child: Text(
-                                  a.type == InventoryApprovalType.discount
-                                      ? '${a.discountDisplay} · ${a.requestedByName}'
-                                      : a.productName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: ink,
-                                    fontSize: 13,
-                                  ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      alert.item.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: ink,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${alert.item.quantity.toStringAsFixed(0)} ${alert.item.unit} on hand',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              Text(
-                                _ago(a.requestedAt),
-                                style: const TextStyle(
-                                  color: muted,
-                                  fontSize: 12,
-                                ),
+                              const SizedBox(width: 5),
+                              _badge(
+                                _alertLabel(alert.status),
+                                _alertColor(alert.status),
                               ),
                             ],
                           ),
                         ),
                       ),
-                    ),
-            ],
+              ],
+            ),
           ),
-        ),
-        const Divider(height: 1, color: line),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-          child: Column(
-            children: [
-              _sectionTitle(
-                'Stock alerts · ${alerts.length}',
-                'Inventory',
-                onInventory,
-                compact: true,
-              ),
-              if (widget.stockStatusFor != null)
-                _caption('Warning only: below your Low/Critical settings.'),
-              const SizedBox(height: 9),
-              if (alerts.isEmpty)
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Stock levels look good',
-                    style: TextStyle(color: muted),
-                  ),
-                )
-              else
-                ...alerts
-                    .take(3)
-                    .map(
-                      (alert) => Padding(
-                        padding: const EdgeInsets.only(bottom: 9),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 35,
-                              height: 35,
-                              decoration: BoxDecoration(
-                                color: canvas,
-                                borderRadius: BorderRadius.circular(9),
-                                border: Border.all(color: line),
-                              ),
-                              child: const Icon(
-                                LucideIcons.package,
-                                size: 16,
-                                color: muted,
-                              ),
-                            ),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    alert.item.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: ink,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${alert.item.quantity.toStringAsFixed(0)} ${alert.item.unit} on hand'
-                                    '${recommended[alert.item.id]?.suggestedQuantity != null ? ' · restock ${_quantity(recommended[alert.item.id]!.suggestedQuantity!)}' : ''}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: muted,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            _badge(
-                              _alertLabel(alert.status),
-                              _alertColor(alert.status),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-            ],
-          ),
-        ),
-        if (widget.restockRecommendations != null) ...[
-          const Divider(height: 1, color: line),
-          _restockSection(),
         ],
-      ],
-    ),
-  );
+      ),
+    );
   }
 
   Widget _staff() => AnimatedBuilder(
@@ -1211,285 +1055,165 @@ class _OperationsOverviewState extends State<OperationsOverview> {
   static final _silent = ValueNotifier<int>(0);
 }
 
-class _InteractiveSalesChart extends StatefulWidget {
-  const _InteractiveSalesChart({required this.orders});
+class _HourlySalesBars extends StatelessWidget {
+  const _HourlySalesBars({required this.orders});
 
   final List<CustomerOrder> orders;
-
-  @override
-  State<_InteractiveSalesChart> createState() => _InteractiveSalesChartState();
-}
-
-class _InteractiveSalesChartState extends State<_InteractiveSalesChart> {
-  int? _hoveredHourIndex;
-
-  void _moveDetails(double x, double width, int lastIndex) {
-    if (width <= 0 || lastIndex < 1) return;
-    final index = (x / width * lastIndex).round().clamp(0, lastIndex).toInt();
-    if (_hoveredHourIndex != index) {
-      setState(() => _hoveredHourIndex = index);
-    }
-  }
+  static const _gcashColor = Color(0xFFF5A400);
 
   @override
   Widget build(BuildContext context) {
     final currentHour = DateTime.now().hour;
-    final startHour = currentHour <= 7
-        ? (currentHour - 1).clamp(0, 23).toInt()
-        : 7;
-    final endHour = currentHour <= startHour ? startHour + 1 : currentHour;
-    final hourlySales = List<double>.filled(endHour + 1, 0);
-    for (final order in widget.orders) {
-      if (order.createdAt.hour <= endHour) {
-        hourlySales[order.createdAt.hour] += order.totalAmount;
-      }
+    final cash = List<double>.filled(currentHour + 1, 0);
+    final gcash = List<double>.filled(currentHour + 1, 0);
+    for (final order in orders) {
+      final hour = order.createdAt.hour;
+      if (hour > currentHour) continue;
+      final buckets = (order.paymentMode ?? '').toLowerCase() == 'gcash'
+          ? gcash
+          : cash;
+      buckets[hour] += order.totalAmount;
     }
-    final totals = <double>[];
-    var runningTotal = 0.0;
-    for (var hour = 0; hour <= endHour; hour++) {
-      runningTotal += hourlySales[hour];
-      if (hour >= startHour) totals.add(runningTotal);
+    var maximum = 0.0;
+    for (var hour = 0; hour <= currentHour; hour++) {
+      final total = cash[hour] + gcash[hour];
+      if (total > maximum) maximum = total;
     }
-    final lastIndex = totals.length - 1;
-    return Column(
-      children: [
-        SizedBox(
-          height: 132,
-          width: double.infinity,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final tooltipWidth = (width - 16).clamp(0.0, 190.0);
-              return MouseRegion(
-                key: const ValueKey('sales-chart-hover-region'),
-                onHover: (event) =>
-                    _moveDetails(event.localPosition.dx, width, lastIndex),
-                onExit: (_) => setState(() => _hoveredHourIndex = null),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: (details) =>
-                      _moveDetails(details.localPosition.dx, width, lastIndex),
-                  onHorizontalDragUpdate: (details) =>
-                      _moveDetails(details.localPosition.dx, width, lastIndex),
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: CustomPaint(
-                          key: const ValueKey('sales-chart-plot'),
-                          painter: _SalesPainter(totals),
-                        ),
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final slotWidth = (constraints.maxWidth / 7).clamp(58.0, 74.0);
+        final barsWidth = slotWidth * (currentHour + 1);
+        final contentWidth = barsWidth > constraints.maxWidth
+            ? barsWidth
+            : constraints.maxWidth;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            SingleChildScrollView(
+              key: const ValueKey('hourly-sales-bars'),
+              scrollDirection: Axis.horizontal,
+              reverse: true,
+              child: SizedBox(
+                width: contentWidth,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    for (var hour = 0; hour <= currentHour; hour++)
+                      SizedBox(
+                        width: slotWidth,
+                        child: _hourBar(hour, cash[hour], gcash[hour], maximum),
                       ),
-                      if (_hoveredHourIndex case final hoveredIndex?)
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: Builder(
-                              builder: (context) {
-                                final index = hoveredIndex.clamp(0, lastIndex);
-                                final hour = startHour + index;
-                                final runningTotal = totals[index];
-                                final x = width * index / lastIndex;
-                                final y = _SalesPainter.yFor(
-                                  runningTotal,
-                                  totals.last,
-                                  132,
-                                );
-                                final tooltipLeft = (x - tooltipWidth / 2)
-                                    .clamp(8.0, width - tooltipWidth - 8.0);
-                                final tooltipTop = y > 80 ? y - 78 : y + 12;
-                                return Stack(
-                                  children: [
-                                    Positioned.fill(
-                                      child: CustomPaint(
-                                        painter: _HoverPainter(Offset(x, y)),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      left: tooltipLeft,
-                                      top: tooltipTop,
-                                      width: tooltipWidth,
-                                      child: Container(
-                                        key: const ValueKey(
-                                          'sales-chart-tooltip',
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 10,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(
-                                            9,
-                                          ),
-                                          border: Border.all(
-                                            color: OperationsOverview.line,
-                                          ),
-                                          boxShadow: const [
-                                            BoxShadow(
-                                              color: Color(0x16000000),
-                                              blurRadius: 8,
-                                              offset: Offset(0, 3),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              _hourLabel(hour),
-                                              style: const TextStyle(
-                                                color: OperationsOverview.ink,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 5),
-                                            Text(
-                                              'Running total: ${_OperationsOverviewState._money(runningTotal)}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color:
-                                                    OperationsOverview.orange,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 5),
-        SizedBox(
-          height: 18,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              const labelWidth = 42.0;
-              final step = (lastIndex * labelWidth / constraints.maxWidth)
-                  .ceil()
-                  .clamp(1, lastIndex);
-              final indices = <int>[
-                0,
-                for (
-                  var index = step;
-                  index < lastIndex - step + 1;
-                  index += step
-                )
-                  index,
-                lastIndex,
-              ];
-              return Stack(
-                children: [
-                  for (final index in indices)
-                    Positioned(
-                      left:
-                          (constraints.maxWidth * index / lastIndex -
-                                  labelWidth / 2)
-                              .clamp(0.0, constraints.maxWidth - labelWidth),
-                      width: labelWidth,
-                      child: Text(
-                        _hourLabel(startHour + index),
-                        textAlign: index == 0
-                            ? TextAlign.left
-                            : index == lastIndex
-                            ? TextAlign.right
-                            : TextAlign.center,
-                        style: const TextStyle(
-                          color: OperationsOverview.muted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ],
+              ),
+            ),
+            if (barsWidth > constraints.maxWidth) ...[
+              const SizedBox(height: 4),
+              const Text(
+                'Scroll for earlier hours',
+                style: TextStyle(color: OperationsOverview.muted, fontSize: 11),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 
-  String _hourLabel(int hour) {
+  Widget _hourBar(int hour, double cash, double gcash, double maximum) {
+    final total = cash + gcash;
+    final height = maximum == 0 ? 0.0 : 82 * total / maximum;
+    final cashHeight = total == 0 ? 0.0 : height * cash / total;
+    final gcashHeight = height - cashHeight;
+    return Tooltip(
+      message:
+          '${_hourLabel(hour)}–${_hourLabel(hour + 1)}\n'
+          'Total: ${_OperationsOverviewState._money(total)}\n'
+          'Cash: ${_OperationsOverviewState._money(cash)} · '
+          'GCash: ${_OperationsOverviewState._money(gcash)}',
+      child: Semantics(
+        label:
+            '${_hourLabel(hour)} sales ${_OperationsOverviewState._money(total)}',
+        child: Column(
+          key: ValueKey('hourly-sales-bar-$hour'),
+          children: [
+            SizedBox(
+              height: 112,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (total > 0) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _compactMoney(total),
+                          key: ValueKey('hourly-sales-value-$hour'),
+                          style: const TextStyle(
+                            color: OperationsOverview.ink,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                  ],
+                  ClipRRect(
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(5),
+                    ),
+                    child: SizedBox(
+                      width: 36,
+                      child: Column(
+                        children: [
+                          if (gcashHeight > 0)
+                            Container(
+                              key: ValueKey('hourly-sales-gcash-$hour'),
+                              height: gcashHeight,
+                              color: _gcashColor,
+                            ),
+                          if (cashHeight > 0)
+                            Container(
+                              key: ValueKey('hourly-sales-cash-$hour'),
+                              height: cashHeight,
+                              color: OperationsOverview.orange,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: OperationsOverview.line),
+            const SizedBox(height: 8),
+            Text(
+              _hourLabel(hour),
+              style: const TextStyle(
+                color: OperationsOverview.muted,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _hourLabel(int hour) {
     final clockHour = hour % 24;
     final displayHour = clockHour % 12 == 0 ? 12 : clockHour % 12;
     return '$displayHour ${clockHour < 12 ? 'AM' : 'PM'}';
   }
-}
 
-class _SalesPainter extends CustomPainter {
-  const _SalesPainter(this.values);
-  final List<double> values;
-
-  static double yFor(double value, double maximum, double height) =>
-      maximum == 0 ? height * 0.84 : height * (0.84 - 0.70 * value / maximum);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final maximum = values.last;
-    final paint = Paint()
-      ..color = OperationsOverview.orange
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-    final fill = Paint()
-      ..color = OperationsOverview.orange.withValues(alpha: 0.10);
-    final path = Path();
-    final area = Path()..moveTo(0, size.height);
-    final hours = values.length - 1;
-    final firstY = yFor(values.first, maximum, size.height);
-    path.moveTo(0, firstY);
-    area.lineTo(0, firstY);
-    for (var hour = 1; hour <= hours; hour++) {
-      final x = size.width * hour / hours;
-      final previousY = yFor(values[hour - 1], maximum, size.height);
-      final nextY = yFor(values[hour], maximum, size.height);
-      path.lineTo(x, previousY);
-      path.lineTo(x, nextY);
-      area.lineTo(x, previousY);
-      area.lineTo(x, nextY);
+  static String _compactMoney(double amount) {
+    if (amount >= 1000) {
+      final thousands = amount / 1000;
+      return '₱${thousands.toStringAsFixed(thousands == thousands.roundToDouble() ? 0 : 1)}k';
     }
-    area.lineTo(size.width, size.height);
-    area.close();
-    canvas.drawPath(area, fill);
-
-    canvas.drawPath(path, paint);
+    return '₱${amount.toStringAsFixed(amount == amount.roundToDouble() ? 0 : 2)}';
   }
-
-  @override
-  bool shouldRepaint(covariant _SalesPainter oldDelegate) =>
-      oldDelegate.values != values;
-}
-
-class _HoverPainter extends CustomPainter {
-  const _HoverPainter(this.point);
-
-  final Offset point;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawLine(
-      Offset(point.dx, 0),
-      Offset(point.dx, size.height),
-      Paint()
-        ..color = const Color(0xFFC9C1BB)
-        ..strokeWidth = 1,
-    );
-    canvas.drawCircle(point, 5, Paint()..color = Colors.white);
-    canvas.drawCircle(point, 3.5, Paint()..color = OperationsOverview.orange);
-  }
-
-  @override
-  bool shouldRepaint(covariant _HoverPainter oldDelegate) =>
-      oldDelegate.point != point;
 }

@@ -12,7 +12,7 @@
 - [ ] **PRE-02 Accounts.** Prepare separate Administrator, Cashier, Helper, and Bodegero accounts; sign in to each on separate devices or browser profiles. **Expected:** Each reaches the correct role workspace and sees the same store.
 - [ ] **PRE-03 Catalog.** Prepare one light product, one heavy/truck-loading product, one damaged product, and one low-stock product. Record SKU, price, quantity, shelf, level, and image for each. **Expected:** Products are searchable and quantities match the baseline sheet.
 - [ ] **PRE-04 Physical/demo assets.** Prepare shelf QR labels, a readable map, camera permissions, a truck identifier, two loading-proof photos, request evidence photos, and a unique test GCash reference. **Expected:** Each file or camera can be opened on the target device; no real payment is made.
-- [ ] **PRE-05 Reporting data.** Identify a completed historical order and a product with saved forecast data; record their IDs. **Expected:** Analytics and Forecasting show real saved records where required. Label any enabled sample/demo panels as demo data.
+- [ ] **PRE-05 Reporting data.** Identify a completed historical order and record its ID. **Expected:** Analytics shows real saved records where required.
 - [ ] **PRE-06 Isolation and reset.** Record initial stock, pending requests, order count, and test references; use a disposable demo store or agreed cleanup method. **Expected:** The team can distinguish this run from earlier demos and restore baseline data after testing.
 
 ## 2 Sign in security and access
@@ -104,18 +104,14 @@
 - [ ] **MON-06 Staff performance.** Open Helper, Cashier, and Bodegero performance for a period with activity. **Expected:** Counts/metrics correspond to saved work for that period; empty periods display an honest empty state.
 - [ ] **MON-07 Presence.** Toggle availability, sign out, and let a session expire if practical. **Expected:** Presence/availability shown to assignment and Administrator is current, and signed-out staff are not treated as available indefinitely.
 
-## 11 Settings analytics exports and forecasting
+## 11 Settings analytics and exports
 
 - [ ] **SET-01 Store settings.** Change a safe demo setting such as store hours, discount limit, or unit, save, reopen on another Administrator session, then restore it. **Expected:** Saved value is consistent and dependent screens reflect it; invalid values are rejected.
 - [ ] **SET-02 GCash settings.** Verify primary and optional backup account/QR configuration on POS; change only in demo configuration. **Expected:** Displayed destination matches the saved account selected for the sale.
 - [ ] **ANA-01 Date filters.** Open Analytics for Today, last 7/30 days, and a known custom period. **Expected:** Sales totals, order counts, category/product rankings, and charts change with the period and reconcile with known orders.
 - [ ] **ANA-02 Reports.** Export sales and inventory PDF/CSV where offered and open each file. **Expected:** Download succeeds; title, period, store, totals, row counts, and columns match the selected view; no blank/corrupt file.
 - [ ] **ANA-03 Empty data.** Select a period with no sales. **Expected:** Clear empty/zero state; no invented sales or divide-by-zero values.
-- [ ] **FOR-01 Overview.** Open Forecasting Overview and select a model/scope/search. **Expected:** Saved forecasts show model, timestamp, coverage/status, and demand values; a missing forecast is marked Missing rather than Queued.
-- [ ] **FOR-02 Product forecast.** Open a product with saved forecast data and inspect 7/28-day demand, source history, data quality, and restock inputs. **Expected:** Product identity and units match Inventory; changing product/model updates the view without stale results.
-- [ ] **FOR-03 Job lifecycle.** Use Prepare/queue action only in demo data, then inspect Forecast Jobs filters/details and refresh until a terminal state. **Expected:** Queued, running, succeeded, retry, or failed states are represented accurately; queued alone is not presented as a completed forecast.
-- [ ] **FOR-04 Tracking and accuracy.** Inspect saved restock recommendation records, applied restocks, and accuracy/performance for a product with actual history. **Expected:** Record status and dates are traceable; unavailable accuracy says so. Any sample/demo view is explicitly identified as demo data.
-- [ ] **FOR-05 Backend failure.** Temporarily test an unavailable forecasting/classification service or use a controlled failure fixture. **Expected:** UI gives a recoverable error or honest unavailable state; POS and core inventory work continue.
+- [ ] **AI-00 Classification service failure.** Temporarily test an unavailable classification service or use a controlled failure fixture. **Expected:** UI gives a recoverable error; POS and core inventory work continue.
 - [ ] **AI-01 Classification/object scan.** With a configured camera/service, scan a known product and a nonmatching object. **Expected:** Match can be reviewed before adding/selecting a product; failed/uncertain result does not silently choose an item. Mark NA if service is not part of the defense deployment.
 
 ## 12 Reliability cross-device and release checks
@@ -125,14 +121,14 @@
 - [ ] **REL-03 Simultaneous work.** Run the four-person scenario at the same time with separate sessions. **Expected:** No user is logged out by another account; statuses reach every role within a practical demo interval.
 - [ ] **REL-04 Device layout.** Check the actual phone and projector/desktop sizes, including portrait and landscape if used. **Expected:** Buttons, dialogs, tables, photos, scanner, and navigation remain readable with no clipped critical control.
 - [ ] **REL-05 Permissions and links.** Test camera, photo picker, print/download, QR link, and receipt link on the actual devices. **Expected:** Each permission prompt and external link works; denial gives a clear fallback.
-- [ ] **REL-06 Restart and deployment.** Relaunch app after deployment and verify receipt/status page, order queue display, forecasting API, and Supabase connectivity used by the demo. **Expected:** Correct configuration loads, required services respond, and no screen depends on a developer-only local process.
+- [ ] **REL-06 Restart and deployment.** Relaunch app after deployment and verify receipt/status page, order queue display, classification API, and Supabase connectivity used by the demo. **Expected:** Correct configuration loads, required services respond, and no screen depends on a developer-only local process.
 - [ ] **REL-07 Data separation.** Log in to another test store/location if available and search for the main order/product. **Expected:** No cross-store data appears in role views, reports, or customer links.
 
 ## 13 Defense rehearsal and acceptance
 
 1. Run the main scenario in `docs/PRESENTATION_SCENARIO.md` with four presenters and a timer. Capture one reference ID for the order and one ID for each stock request.
 2. At each handoff, read the same order reference aloud and confirm the next role sees the expected state before continuing.
-3. Save evidence for critical checkpoints: discount approval, created order, Helper pick, Bodegero proof, stock approval/movement, completed payment, receipt, Analytics, and saved Forecasting result.
+3. Save evidence for critical checkpoints: discount approval, created order, Helper pick, Bodegero proof, stock approval/movement, completed payment, receipt, and Analytics.
 4. Record every F/B in the defect log below. Fix and rerun the failed case plus its linked end-to-end flow. Use NA only with a reason (for example, a service is outside the defense build).
 5. **Ready for defense** when every critical path case is P, no open blocker affects the live story, demo accounts/data and backup media are prepared, and the team completes one timed rehearsal on the final build.
 
@@ -151,4 +147,4 @@
 | ______ | Blocker High Medium Low | ______________________________ | ______ | ______ |
 | ______ | Blocker High Medium Low | ______________________________ | ______ | ______ |
 
-**Source basis:** Role sections and screens under `lib/navigation` and `lib/ui`; customer tracking page under `receipt_page/status`; order queue display under `order_queue_display`; forecasting API under `forecasting_backend/app/api`; existing test files under `test`; and `docs/PRESENTATION_SCENARIO.md`. This is an acceptance plan derived from repository behavior; it does not assert that any test was executed or passed.
+**Source basis:** Role sections and screens under `lib/navigation` and `lib/ui`; customer tracking page under `receipt_page/status`; order queue display under `order_queue_display`; classification API under `classification_backend/app/api.py`; existing test files under `test`; and `docs/PRESENTATION_SCENARIO.md`. This is an acceptance plan derived from repository behavior; it does not assert that any test was executed or passed.

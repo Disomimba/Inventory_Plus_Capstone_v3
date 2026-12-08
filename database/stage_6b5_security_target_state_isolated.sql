@@ -54,7 +54,6 @@ alter table public.stock_notification_states enable row level security;
 alter table public.store_access_settings enable row level security;
 alter table public.store_map enable row level security;
 alter table public.store_settings enable row level security;
-alter table public.product_forecasts enable row level security;
 
 revoke all on table
   public.products,
@@ -70,7 +69,6 @@ revoke all on table
   public.store_access_settings,
   public.store_map,
   public.store_settings,
-  public.product_forecasts,
   public.export_log,
   public.measurements,
   public.threshold,

@@ -11,7 +11,7 @@ A customer buys a box of screws and several bags of cement. The screws must be p
 | **1** | **Cashier** | Search items, build the cart, request a discount, create the order, monitor fulfillment, inspect loading proof, take payment, show receipt and history. |
 | **2** | **Helper** | Receive or claim the order, use the store map, scan the screw shelf QR, verify picking, send a damaged-stock request. |
 | **3** | **Bodegero** | Receive the same order, find and scan the cement, load it, capture the truck and goods photos, send a low-stock request. |
-| **4** | **Administrator** | Monitor all roles and order progress, approve the discount and stock requests, inspect inventory and activity, then present analytics and forecasting. |
+| **4** | **Administrator** | Monitor all roles and order progress, approve the discount and stock requests, inspect inventory and activity, then present analytics. |
 
 ## Prepare before the live demo
 
@@ -21,7 +21,7 @@ A customer buys a box of screws and several bags of cement. The screws must be p
 - Configure a primary GCash QR and optional backup QR. Use a unique **test** GCash reference; make no real payment.
 - Know the Cashier discount approval threshold. Choose a demo discount above it, and keep the cart unchanged after approval.
 - Prepare a truck identifier, a cashier loading note, a truck identifier photo, and a photo of the loaded items and quantities.
-- Have existing sales and saved forecast records for the reporting section. Rehearse the exact order flow and reset demo data before presenting.
+- Have existing sales records for the reporting section. Rehearse the exact order flow and reset demo data before presenting.
 
 ### Stock threshold setup and explanation
 
@@ -48,7 +48,7 @@ The table shows what each member does during the **same time window**. The bold 
 | **6:00–10:00** | Watch item preparation and loading status update. Show notifications and Pending Orders without taking payment yet. | Use the map and walking-order pick list; scan the screw shelf QR; mark the item verified and finish picking. | Use the map; scan the cement shelf QR; mark the heavy items loaded; attach truck identifier and loaded-goods photos; confirm loading. | Follow the live order in Overview and Orders & activity. Point out status changes, staff activity, and any delay alert if one actually occurs. | **Light picking and heavy loading are complete.** |
 | **10:00–13:00** | Review the finished order and the Bodegero's two proof photos. Show the payment options but wait for Member 4 to finish the stock review. | In Request, submit a write-off for the separate damaged item with reason and photo. Show its pending status. | In Request, request 5 more units of the 8-unit low-stock item with reason and photo. Show its pending status. | Open both Approvals requests. For the restock, show 8 on hand → +5 → 13; approve it, then return to Inventory to show the product moving from Low to Healthy and the recorded stock movement. Review the write-off evidence and approve it. | **The threshold status and both request outcomes update.** |
 | **13:00–16:00** | Select Complete Transaction. Show GCash QR destination, enter the unique test reference, confirm payment, and show the completed order or receipt. | Open History to show the completed picking work and request outcome. | Open loading History to show proof and the completed loading work. | Find the order in Orders & activity and Transaction History. Show order, payment, staff, timeline, GCash reference, and stock movement records. | **One order is paid and traceable end to end.** |
-| **16:00–21:00** | Show Cashier History and Requests. If time permits, open a small second demo order to show the Cash payment dialog and calculated change without necessarily submitting it. | Show Helper Inventory and location details; explain how shelf placement supports accurate picking. | Show Bodegero Map, Request history, and profile/availability status. | Show Analytics date filters, sales charts, product rankings, dead stock, and report export. Then open Forecasting Overview, Product Forecast, and Tracking & Accuracy for a product with saved data. | **Each role has shown its remaining main pages.** |
+| **16:00–21:00** | Show Cashier History and Requests. If time permits, open a small second demo order to show the Cash payment dialog and calculated change without necessarily submitting it. | Show Helper Inventory and location details; explain how shelf placement supports accurate picking. | Show Bodegero Map, Request history, and profile/availability status. | Show Analytics date filters, sales charts, product rankings, dead stock, and report export. | **Each role has shown its remaining main pages.** |
 | **21:00–25:00** | Return to the completed order. State what the customer received and how it was paid. | State how the correct light item was verified. | State how heavy goods and truck proof were recorded. | Summarize the transaction, stock decisions, reports, and replenishment view. | **Close together and take questions.** |
 
 ## Spoken cues at the critical moments
@@ -78,12 +78,9 @@ The main transaction demonstrates the connected workflow. Show these quickly bef
 | Member 4 | Thresholds, measurement units, store hours and access, discount limit, GCash primary/backup details | Settings. |
 | Member 4 | Pending/approved/rejected requests and rejection reason | Approvals; use an extra harmless demo request for rejection. |
 | Member 4 | Sales and inventory PDF exports, analytics periods, category sales, top/bottom sellers | Analytics. |
-| Member 4 | Saved forecasts, model and data-quality details, 7/28-day demand, restocking inputs, recommendation tracking, accuracy | Forecasting, only where configured services return actual records. |
 | Member 1 | Cash tendered and calculated change; primary/backup GCash QR and reference validation | POS payment dialog. |
 | Members 1–3 | Notifications, profiles, availability, role-specific histories | Their own role workspaces. |
 | Any member | Sign-in, forced password change, forgotten-password recovery and security questions | Login/profile using a dedicated demo account. |
-
-**Forecasting presentation note:** Some Forecasting cards are gated demonstration or sample UI, including example Restock Priorities, Sales History Coverage, and forecast accuracy views. If those appear, call them **demo data**. A queued forecast is not proof that the background worker has run; show the saved result and its status when available.
 
 ## Coordination rules
 
