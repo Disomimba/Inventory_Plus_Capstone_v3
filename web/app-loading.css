@@ -1,0 +1,73 @@
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: #f7f6f4;
+}
+
+.app-loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #211f1d;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.app-loading__content {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.app-loading__mark {
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #c83d08;
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(200, 61, 8, 0.22);
+}
+
+.app-loading__mark svg { width: 100%; height: 100%; }
+.app-loading__package,
+.app-loading__shelf {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 58;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.app-loading__package {
+  animation: restock-package 850ms cubic-bezier(.22, 1, .36, 1) both;
+}
+.app-loading__shelf {
+  animation: restock-shelf 850ms ease-out both;
+}
+
+@keyframes restock-package {
+  from { transform: translateY(-4px); }
+  to { transform: translateY(0); }
+}
+@keyframes restock-shelf {
+  from { opacity: .7; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-loading__package,
+  .app-loading__shelf { animation: none; }
+}
+
+.app-loading__title {
+  margin: 0 0 3px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.app-loading__status {
+  margin: 0;
+  color: #827a74;
+  font-size: 13px;
+}
