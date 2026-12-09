@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -851,6 +852,11 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
       ),
     );
     if (source == null || !mounted) return;
+    await _selectPhoto(source);
+  }
+
+  Future<void> _selectPhoto(ImageSource source) async {
+    if (!mounted || _picking || _submitting) return;
     setState(() => _picking = true);
     try {
       final XFile? file;
@@ -922,7 +928,12 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
   }) => SizedBox(
     width: double.infinity,
     child: OutlinedButton(
-      onPressed: () => Navigator.pop(dialogContext, source),
+      onPressed: () {
+        Navigator.pop(dialogContext, kIsWeb ? null : source);
+        // A web file chooser must start in this tap handler. Waiting for
+        // showDialog to complete loses the browser's user activation.
+        if (kIsWeb) unawaited(_selectPhoto(source));
+      },
       style: OutlinedButton.styleFrom(
         backgroundColor: _bg,
         foregroundColor: _ink,
