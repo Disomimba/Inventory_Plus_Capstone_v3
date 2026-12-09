@@ -865,6 +865,33 @@ class RealtimeSyncService {
         });
 
     _channels[currentUserKey] = currentUserChannel;
+    // Profiles are protected by RLS, so anon Postgres Changes cannot deliver
+    // the row update to this custom app-session client. The signal has no
+    // profile data; every client rechecks only its own session through RPC.
+    const signalKey = 'profile_session_signal';
+    final previousSignal = _channels.remove(signalKey);
+    if (previousSignal != null) await _safeRemoveChannel(previousSignal);
+    bool signalSubscribed = false;
+    final signalChannel = _supabase
+        .channel('inventory-plus:profile-session-signal')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'profile_session_realtime_signals',
+          callback: (_) => signalCurrentProfile('profile_session_signal'),
+        )
+        .subscribe((status, error) {
+          debugPrint(
+            '[RealtimeSync] PROFILE SESSION SIGNAL STATUS=$status error=$error',
+          );
+          if (status == RealtimeSubscribeStatus.subscribed) {
+            if (signalSubscribed) {
+              signalCurrentProfile('profile_session_signal_resubscribed');
+            }
+            signalSubscribed = true;
+          }
+        });
+    _channels[signalKey] = signalChannel;
     _currentProfileChangesController.add(null);
     debugPrint(
       '[RealtimeSync] STAFF CONFIGURATION SNAPSHOT REQUESTED '

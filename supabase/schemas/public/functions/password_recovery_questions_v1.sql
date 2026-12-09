@@ -60,9 +60,9 @@ declare
   v_id uuid;
 begin
   if length(btrim(coalesce(p_username, ''))) > 128 then return null; end if;
-  perform pg_advisory_xact_lock(hashtextextended('questions:' || btrim(coalesce(p_username, '')), 0));
+  perform pg_advisory_xact_lock(hashtextextended('questions:' || lower(btrim(coalesce(p_username, ''))), 0));
   select * into v_profile from public.profiles
-  where username = btrim(coalesce(p_username, '')) and role = 'admin' and is_active;
+  where lower(username) = lower(btrim(coalesce(p_username, ''))) and role = 'admin' and is_active;
   if not found then return null; end if;
   if (select count(*) from private.password_recovery_questions where profile_id = v_profile.id) <> 3 then
     return null;

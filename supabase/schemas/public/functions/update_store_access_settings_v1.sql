@@ -14,6 +14,7 @@ declare
   v_day_number integer;
   v_weekly_count integer;
   v_open_days integer := 0;
+  v_duration_minutes integer;
   v_before integer;
   v_after integer;
   v_saved public.store_access_settings%rowtype;
@@ -62,6 +63,16 @@ begin
           using errcode = '22023';
       end if;
     else
+      v_duration_minutes := mod(
+        (extract(epoch from (v_day ->> 'close')::time)::integer
+          - extract(epoch from (v_day ->> 'open')::time)::integer) / 60
+          + 1440,
+        1440
+      );
+      if v_duration_minutes = 0 or v_duration_minutes > 1080 then
+        raise exception 'Invalid store hours for day %. Closing before opening means next day; maximum shift is 18 hours', v_day_number
+          using errcode = '22023';
+      end if;
       v_open_days := v_open_days + 1;
     end if;
   end loop;

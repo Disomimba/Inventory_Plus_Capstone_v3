@@ -846,13 +846,7 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
       return;
     }
 
-    setState(() {
-      _isSavingStoreAccess = true;
-      _storeAccessError = null;
-    });
-
-    try {
-      final settings = StoreAccessSettings(
+    final settings = StoreAccessSettings(
         locationId: locationId,
         openingTime: _formatClockTime(_openingTime),
         closingTime: _formatClockTime(_closingTime),
@@ -861,7 +855,21 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
         restrictStaffLogin: _restrictStaffLogin,
         allowAdminAnytime: _allowAdminAnytime,
         weeklyHours: _weeklyHoursDraft,
-      );
+    );
+    final invalidDay = settings.firstInvalidHoursDay;
+    if (invalidDay != null) {
+      const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      setState(() => _storeAccessError =
+          '${dayNames[invalidDay - 1]} has invalid hours. A closing time earlier than opening means the next day; keep open hours within 18 hours.');
+      return;
+    }
+
+    setState(() {
+      _isSavingStoreAccess = true;
+      _storeAccessError = null;
+    });
+
+    try {
 
       final latest = await widget.storeAccessService.refreshSettings();
       if (_storeAccessBaseline != null &&

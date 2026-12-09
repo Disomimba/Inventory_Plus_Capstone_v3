@@ -12,9 +12,9 @@ declare
   v_code text;
 begin
   if v_channel not in ('sms', 'email') then return null; end if;
-  perform pg_advisory_xact_lock(hashtextextended('recovery:' || trim(coalesce(p_username, '')), 0));
+  perform pg_advisory_xact_lock(hashtextextended('recovery:' || lower(trim(coalesce(p_username, ''))), 0));
   select * into v_profile from public.profiles
-  where username = trim(coalesce(p_username, '')) and role = 'admin' and is_active;
+  where lower(username) = lower(trim(coalesce(p_username, ''))) and role = 'admin' and is_active;
   if not found then return null; end if;
   v_destination := case when v_channel = 'email' then v_profile.email else v_profile.phone end;
   if nullif(trim(coalesce(v_destination, '')), '') is null then return null; end if;

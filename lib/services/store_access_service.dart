@@ -70,6 +70,25 @@ class StoreAccessSettings {
       weeklyHours[weekday] ??
       StoreDayHours(openingTime: openingTime, closingTime: closingTime);
 
+  /// Reject accidental near-24-hour schedules while allowing overnight work.
+  int? get firstInvalidHoursDay {
+    for (var day = 1; day <= 7; day++) {
+      final hours = hoursForWeekday(day);
+      if (hours.closed) continue;
+      final opening = _minutesOfDay(hours.openingTime);
+      final closing = _minutesOfDay(hours.closingTime);
+      final duration = (closing - opening + 1440) % 1440;
+      if (duration == 0 || duration > 18 * 60) return day;
+    }
+    return null;
+  }
+
+  static int _minutesOfDay(String value) {
+    final parts = value.split(':');
+    return (int.tryParse(parts[0]) ?? 0) * 60 +
+        (parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0);
+  }
+
   factory StoreAccessSettings.fromMap(Map<String, dynamic> map) {
     return StoreAccessSettings(
       locationId: map['location_id'].toString(),

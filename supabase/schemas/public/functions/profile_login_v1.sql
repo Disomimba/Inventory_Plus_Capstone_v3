@@ -9,16 +9,14 @@ CREATE OR REPLACE FUNCTION public.profile_login_v1 (
   AS $function$
 declare
   v_profile record;
-  v_normalized_username text := trim(coalesce(p_username, ''));
+  v_normalized_username text := lower(trim(coalesce(p_username, '')));
   v_subject_key_hash bytea;
   v_rate_limited boolean;
   v_retry_after_seconds integer;
   v_session_token text;
   v_expires_at timestamptz;
 begin
-  -- Username matching remains intentionally case-sensitive. Trimming here
-  -- matches the existing login semantics while preventing whitespace variants
-  -- from receiving independent limiter buckets.
+  -- Use one rate-limit bucket for every casing of the same username.
   v_subject_key_hash := extensions.digest(
     convert_to('login:' || v_normalized_username, 'UTF8'),
     'sha256'
@@ -47,7 +45,7 @@ begin
     profile.must_change_password
   into v_profile
   from public.profiles profile
-  where profile.username = v_normalized_username
+  where lower(profile.username) = v_normalized_username
     and profile.password = encode(extensions.digest(
       convert_to(coalesce(p_password, ''), 'UTF8'), 'sha256'), 'hex')
     and profile.location_id is not null
