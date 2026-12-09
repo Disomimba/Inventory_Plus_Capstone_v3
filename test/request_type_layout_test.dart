@@ -79,4 +79,35 @@ void main() {
       expectAligned();
     });
   }
+
+  testWidgets('request camera source keeps the capture page open', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1366, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = _EmptyInventoryController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSharedStockRequestDialog(
+                context: context,
+                controller: controller,
+              ),
+              child: const Text('Open request'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open request'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Import supporting image'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import supporting image'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Take photo'));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byTooltip('Capture photo'), findsOneWidget);
+  });
 }

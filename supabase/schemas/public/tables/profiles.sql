@@ -20,6 +20,9 @@ CREATE TABLE "public"."profiles" (
   CONSTRAINT "profiles_username_key" UNIQUE (username)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_username_lower_key
+  ON public.profiles (lower(username));
+
 CREATE TRIGGER profiles_revoke_sessions_on_password_change_v1
   AFTER UPDATE OF password ON public.profiles
   FOR EACH ROW

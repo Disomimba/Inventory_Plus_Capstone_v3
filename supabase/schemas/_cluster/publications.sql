@@ -18,6 +18,8 @@ ALTER PUBLICATION "supabase_realtime" ADD TABLE "public"."products";
 
 ALTER PUBLICATION "supabase_realtime" ADD TABLE "public"."profiles";
 
+ALTER PUBLICATION "supabase_realtime" ADD TABLE "public"."profile_session_realtime_signals";
+
 ALTER PUBLICATION "supabase_realtime" ADD TABLE "public"."staff_presence";
 
 ALTER PUBLICATION "supabase_realtime" ADD TABLE "public"."staff_presence_realtime_signals";

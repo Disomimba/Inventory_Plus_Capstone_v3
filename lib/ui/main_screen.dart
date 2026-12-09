@@ -103,6 +103,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   StoreAccessService? _storeAccessService;
   StreamSubscription<StoreAccessSettings>? _storeAccessSubscription;
   StreamSubscription<CurrentUserProfileSnapshot?>? _currentProfileSubscription;
+  Timer? _sessionReconciliationTimer;
   StreamSubscription<void>? _approvalCountSubscription;
   int _pendingApprovalCount = 0;
   bool _approvalCountLoading = false;
@@ -208,6 +209,10 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
     _currentProfileSubscription = widget.controller.currentUserProfileSnapshots
         .listen(_handleCurrentProfileChange);
+    _sessionReconciliationTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_reconcileSessionState()),
+    );
 
     if (widget.controller.isAdmin) {
       _approvalCountSubscription = widget.realtimeSync.approvalRequestChanges
@@ -302,6 +307,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _storeAccessEndTimer?.cancel();
+    _sessionReconciliationTimer?.cancel();
     _storeLogoutCountdownTimer?.cancel();
     _orderDelayTimer?.cancel();
     unawaited(_orderDelaySubscription?.cancel());
@@ -1247,12 +1253,31 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_reconcileSessionState());
+    }
+  }
+
+  Future<void> _reconcileSessionState() async {
+    if (!mounted || _isInvalidatingSession) return;
+    await widget.controller.refreshCurrentUserProfile();
+    if (!mounted || _isInvalidatingSession) return;
+    try {
+      await _storeAccessService?.refreshSettings(queueIfBusy: true);
+    } catch (error, stackTrace) {
+      debugPrint('[Session] Store access reconciliation failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
+  }
+
   void _handleCurrentProfileChange(CurrentUserProfileSnapshot? profile) {
     if (!mounted) return;
     if (profile == null) {
       unawaited(
         _invalidateSessionForProfileChange(
-          'Your staff account is no longer active for this store.',
+          'Your account or password changed. Please sign in again.',
         ),
       );
       return;

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -851,6 +852,11 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
       ),
     );
     if (source == null || !mounted) return;
+    await _selectPhoto(source);
+  }
+
+  Future<void> _selectPhoto(ImageSource source) async {
+    if (!mounted || _picking || _submitting) return;
     setState(() => _picking = true);
     try {
       final XFile? file;
@@ -865,7 +871,7 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
       } else {
         file = await _picker.pickImage(
           source: ImageSource.gallery,
-          imageQuality: 85,
+          imageQuality: kIsWeb ? null : 85,
         );
       }
       if (file == null) return;
@@ -922,7 +928,20 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
   }) => SizedBox(
     width: double.infinity,
     child: OutlinedButton(
-      onPressed: () => Navigator.pop(dialogContext, source),
+      onPressed: () {
+        if (kIsWeb && source == ImageSource.gallery) {
+          // Keep the dialog route stable while the browser's file chooser is
+          // open. Closing it first can cancel the chooser in private windows.
+          unawaited(_selectPhoto(source).whenComplete(() {
+            if (dialogContext.mounted &&
+                ModalRoute.of(dialogContext)?.isCurrent == true) {
+              Navigator.pop(dialogContext);
+            }
+          }));
+        } else {
+          Navigator.pop(dialogContext, source);
+        }
+      },
       style: OutlinedButton.styleFrom(
         backgroundColor: _bg,
         foregroundColor: _ink,

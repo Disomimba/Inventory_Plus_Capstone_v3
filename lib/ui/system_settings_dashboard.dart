@@ -939,6 +939,13 @@ extension _SettingsDashboard on _SystemSettingsPageState {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text(
+            'A closing time earlier than opening means the next day. Open hours must be 18 hours or less.',
+            style: TextStyle(color: _muted, fontSize: 12),
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(
@@ -1119,6 +1126,13 @@ extension _SettingsDashboard on _SystemSettingsPageState {
     const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     return Column(
       children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(14, 0, 14, 12),
+          child: Text(
+            'A closing time earlier than opening means the next day. Open hours must be 18 hours or less.',
+            style: TextStyle(color: _muted, fontSize: 12),
+          ),
+        ),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Row(
