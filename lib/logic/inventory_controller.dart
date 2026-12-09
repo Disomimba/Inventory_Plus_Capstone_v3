@@ -289,6 +289,7 @@ class InventoryController {
   bool _staffRefreshQueued = false;
   Future<void>? _currentProfileRefreshInFlight;
   bool _currentProfileRefreshQueued = false;
+  bool _profileUpdateInFlight = false;
   CurrentUserProfileSnapshot? _currentProfileSnapshot;
 
   static const int _rollingSalesPageSize = 500;
@@ -2726,6 +2727,10 @@ class InventoryController {
   }
 
   Future<void> _refreshCurrentProfile() {
+    if (_profileUpdateInFlight) {
+      _currentProfileRefreshQueued = true;
+      return Future<void>.value();
+    }
     final inFlight = _currentProfileRefreshInFlight;
     if (inFlight != null) {
       _currentProfileRefreshQueued = true;
@@ -5110,36 +5115,64 @@ class InventoryController {
     required String location,
     required String phone,
   }) async {
+    if (userId != currentUserId) {
+      throw StateError('Profile updates are limited to the current session');
+    }
+    final expectedLocationId = activeLocationId;
+    if (expectedLocationId == null || _profileUpdateInFlight) {
+      throw StateError('Profile update is unavailable for this session');
+    }
+    _profileUpdateInFlight = true;
     try {
-      if (useStage6b6SecureAccess && userId != currentUserId) {
-        throw StateError('Profile updates are limited to the current session');
+      await _currentProfileRefreshInFlight;
+      final response = await supabase.rpc(
+        'current_profile_update_v1',
+        params: <String, dynamic>{
+          'p_session_token': _requireSessionToken(),
+          'p_name': name,
+          'p_email': email,
+          'p_address': location,
+          'p_phone': phone,
+        },
+      );
+      if (response is! Map) {
+        throw StateError('Profile update returned no saved profile');
       }
-      if (useStage6b6SecureAccess) {
-        await supabase.rpc(
-          'current_profile_update_v1',
-          params: <String, dynamic>{
-            'p_session_token': _requireSessionToken(),
-            'p_name': name,
-            'p_email': email,
-            'p_address': location,
-            'p_phone': phone,
-          },
-        );
-      } else {
-        await supabase
-            .from('profiles')
-            .update(<String, dynamic>{
-              'name': name,
-              'email': email.isEmpty ? null : email,
-              'address': location,
-              'phone': phone,
-            })
-            .eq('id', userId);
+      final saved = Map<String, dynamic>.from(response);
+      if (currentUserId != userId ||
+          activeLocationId != expectedLocationId ||
+          saved['id']?.toString() != userId ||
+          saved['location_id']?.toString() != expectedLocationId ||
+          saved['name']?.toString() != name.trim() ||
+          (saved['email']?.toString() ?? '') != email.trim() ||
+          (saved['address']?.toString() ?? '') != location.trim() ||
+          (saved['phone']?.toString() ?? '') != phone.trim()) {
+        throw StateError('Profile update did not save the requested details');
       }
-      if (userId == currentUserId) await _refreshCurrentProfile();
+
+      final snapshot = CurrentUserProfileSnapshot(
+        id: userId,
+        locationId: expectedLocationId,
+        name: saved['name'].toString(),
+        role: saved['role']?.toString() ?? currentUserRole ?? 'staff',
+        mustChangePassword:
+            roleRequiresForcedPasswordChange(saved['role']?.toString()) &&
+            saved['must_change_password'] == true,
+        email: saved['email']?.toString(),
+        address: saved['address']?.toString(),
+        phone: saved['phone']?.toString(),
+      );
+      currentUserName = snapshot.name;
+      loggedInUserEmail = snapshot.email;
+      _currentProfileSnapshot = snapshot;
+      _currentUserProfileController.add(snapshot);
       if (_staffSnapshotActivated) await _refreshStaffConfiguration();
-    } catch (e) {
-      throw Exception("Failed to save changes to the database.");
+    } finally {
+      _profileUpdateInFlight = false;
+      if (_currentProfileRefreshQueued) {
+        _currentProfileRefreshQueued = false;
+        unawaited(_refreshCurrentProfile());
+      }
     }
   }
 

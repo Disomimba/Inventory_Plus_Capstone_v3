@@ -3,10 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inventory_plus/data/inventory.dart';
 import 'package:inventory_plus/logic/inventory_controller.dart';
 import 'package:inventory_plus/ui/map_editor_page.dart';
+import 'package:inventory_plus/ui/store_map.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _AssignmentController extends InventoryController {
+  List<MapElement>? savedDraft;
   final List<MapElement> _layout = [
     MapElement(
       id: 'shelf-1',
@@ -21,6 +23,23 @@ class _AssignmentController extends InventoryController {
 
   @override
   List<MapElement> get currentMapLayout => _layout;
+
+  @override
+  Future<MapLayoutSaveResult> saveMapLayoutIfUnchanged({
+    required List<MapElement> draft,
+    required List<MapElement> baseline,
+    required String baselineSignature,
+    required String expectedLocationId,
+    required String expectedUserId,
+    bool clear = false,
+  }) async {
+    savedDraft = cloneMapLayout(draft);
+    return MapLayoutSaveResult(
+      status: MapLayoutSaveStatus.saved,
+      layout: savedDraft!,
+      signature: mapLayoutSignature(savedDraft!),
+    );
+  }
 
   @override
   List<InventoryItem> get allItems => [
@@ -64,6 +83,50 @@ void main() {
       publishableKey: 'test-publishable-key',
     );
   });
+
+  testWidgets(
+    'fixture label updates the preview while typing and undoes once',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1600, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = _AssignmentController();
+      await tester.pumpWidget(
+        MaterialApp(home: MapEditorPage(controller: controller)),
+      );
+      await tester.pump();
+
+      final map = find.byType(StoreMap);
+      await tester.tap(
+        find.descendant(of: map, matching: find.text('Shelf')),
+        warnIfMissed: false,
+      );
+      await tester.pump();
+
+      final labelField = find.byKey(const ValueKey('map-label-shelf-1'));
+      expect(labelField, findsOneWidget);
+      await tester.enterText(labelField, 'Light I');
+      await tester.pump();
+      await tester.enterText(labelField, 'Light Items');
+      await tester.pump();
+      expect(
+        find.descendant(of: map, matching: find.text('Light Items')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Undo'));
+      await tester.pump();
+      expect(
+        find.descendant(of: map, matching: find.text('Shelf')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Redo'));
+      await tester.pump();
+      await tester.tap(find.text('Save map'));
+      await tester.pump();
+      expect(controller.savedDraft?.single.label, 'Light Items');
+    },
+  );
 
   for (final width in [360.0, 430.0, 1100.0, 1600.0]) {
     testWidgets('assignment card works at ${width.toInt()}px', (tester) async {

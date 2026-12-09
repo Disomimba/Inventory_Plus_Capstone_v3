@@ -36,6 +36,7 @@ class _MapEditorPageState extends State<MapEditorPage> {
     text: '1',
   );
   MapElement? _manageSelected;
+  String? _editingLabelId;
   String? _previewElementId;
   String? _mobileWidthControlsId;
   MapMode _mode = MapMode.manage;
@@ -232,7 +233,8 @@ class _MapEditorPageState extends State<MapEditorPage> {
     _redoStack.clear();
   }
 
-  void _recordLayoutEdit() {
+  void _recordLayoutEdit({bool fromLabel = false}) {
+    if (!fromLabel) _editingLabelId = null;
     if (_isSaving || !_isLayoutReady) return;
     if (widget.controller.mapLayoutSignature(_draftLayout) ==
         widget.controller.mapLayoutSignature(_historyCurrent))
@@ -3183,14 +3185,20 @@ class _MapEditorPageState extends State<MapEditorPage> {
                           ),
                         ),
                         const SizedBox(height: 7),
-                        TextFormField(
-                          key: ValueKey('map-label-${element.id}'),
-                          initialValue: element.label,
-                          style: const TextStyle(fontSize: 13),
-                          decoration: _mapInputDecoration(),
-                          onFieldSubmitted: (value) => _updateSelectedElement(
-                            element,
-                            element.copyWith(label: value.trim()),
+                        Focus(
+                          onFocusChange: (focused) {
+                            if (!focused && _editingLabelId == element.id) {
+                              _editingLabelId = null;
+                            }
+                          },
+                          child: TextFormField(
+                            key: ValueKey('map-label-${element.id}'),
+                            initialValue: element.label,
+                            style: const TextStyle(fontSize: 13),
+                            decoration: _mapInputDecoration(),
+                            onChanged: (value) =>
+                                _updateSelectedLabel(element.id, value),
+                            onFieldSubmitted: (_) => _editingLabelId = null,
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -3507,6 +3515,27 @@ class _MapEditorPageState extends State<MapEditorPage> {
       _manageSelected = updated;
     });
     _recordLayoutEdit();
+  }
+
+  void _updateSelectedLabel(String elementId, String value) {
+    final index = _draftLayout.indexWhere((element) => element.id == elementId);
+    if (index < 0) return;
+    final current = _draftLayout[index];
+    final label = value.trim();
+    if (current.label == label) return;
+
+    final continuingEdit = _editingLabelId == elementId;
+    setState(() {
+      final updated = current.copyWith(label: label);
+      _draftLayout[index] = updated;
+      _manageSelected = updated;
+    });
+    if (continuingEdit) {
+      _historyCurrent = widget.controller.cloneMapLayout(_draftLayout);
+    } else {
+      _editingLabelId = elementId;
+      _recordLayoutEdit(fromLabel: true);
+    }
   }
 
   Widget _buildAssignedProducts(MapElement element) {

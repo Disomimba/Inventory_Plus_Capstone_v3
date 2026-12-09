@@ -60,7 +60,8 @@ class _HelperMePageState extends State<HelperMePage> {
       (profile) {
         if (!mounted || profile == null) return;
         if (profile.id != widget.controller.currentUserId) return;
-        if (_savingProfile || !_profileIsDirty) {
+        if (_profileMatchesDraft(profile) ||
+            (!_savingProfile && !_profileIsDirty)) {
           setState(() => _applyProfile(profile));
         }
       },
@@ -76,6 +77,12 @@ class _HelperMePageState extends State<HelperMePage> {
         _email.text.trim() != (profile.email ?? '') ||
         _address.text.trim() != (profile.address ?? '');
   }
+
+  bool _profileMatchesDraft(CurrentUserProfileSnapshot profile) =>
+      _name.text.trim() == profile.name &&
+      _phone.text.trim() == philippineMobileDigits(profile.phone) &&
+      _email.text.trim() == (profile.email ?? '') &&
+      _address.text.trim() == (profile.address ?? '');
 
   void _onProfileFieldChanged(String _) {
     setState(() => _profileError = null);
