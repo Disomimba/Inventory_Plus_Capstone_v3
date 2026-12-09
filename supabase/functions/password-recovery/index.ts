@@ -39,7 +39,15 @@ async function sendEmailCode(destination: string, code: string): Promise<boolean
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(10000),
   });
-  if (!response.ok) console.error('EmailJS rejected recovery email', response.status);
+  if (!response.ok) {
+    // EmailJS puts the actionable provider error in the response body. Keep it
+    // in server logs only, with recipient addresses and reset codes removed.
+    const providerError = (await response.text())
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+      .replace(/\b\d{6}\b/g, '[code]')
+      .slice(0, 300);
+    console.error('EmailJS rejected recovery email', response.status, providerError);
+  }
   return response.ok;
 }
 

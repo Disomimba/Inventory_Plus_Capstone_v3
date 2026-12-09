@@ -112,7 +112,7 @@ class AuthService {
     final challengeId = data is Map ? data['challengeId']?.toString() : null;
     if (challengeId == null || challengeId.isEmpty) {
       throw const AppUserFacingException(
-        'No code was sent. Staff should ask their administrator to reset their password. Admins can check their username or try later.',
+        'No code was sent. Check the username or try again later. If you are an admin, you can also use security questions. Staff should ask an administrator for help.',
       );
     }
     return challengeId;
