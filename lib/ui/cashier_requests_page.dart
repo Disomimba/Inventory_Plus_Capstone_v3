@@ -871,7 +871,7 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
       } else {
         file = await _picker.pickImage(
           source: ImageSource.gallery,
-          imageQuality: 85,
+          imageQuality: kIsWeb ? null : 85,
         );
       }
       if (file == null) return;
@@ -929,11 +929,15 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
     width: double.infinity,
     child: OutlinedButton(
       onPressed: () {
-        if (kIsWeb) {
-          // Start the chooser before changing routes so private browsers keep
-          // the tap's user activation through input.click().
-          unawaited(_selectPhoto(source));
-          Navigator.pop(dialogContext);
+        if (kIsWeb && source == ImageSource.gallery) {
+          // Keep the dialog route stable while the browser's file chooser is
+          // open. Closing it first can cancel the chooser in private windows.
+          unawaited(_selectPhoto(source).whenComplete(() {
+            if (dialogContext.mounted &&
+                ModalRoute.of(dialogContext)?.isCurrent == true) {
+              Navigator.pop(dialogContext);
+            }
+          }));
         } else {
           Navigator.pop(dialogContext, source);
         }
