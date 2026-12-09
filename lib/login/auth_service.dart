@@ -16,6 +16,19 @@ class RecoveryQuestionChallenge {
 
 class AuthService {
   final _supabase = Supabase.instance.client;
+
+  String? _recoveryWait(dynamic value) {
+    final seconds = value is num
+        ? value.ceil()
+        : int.tryParse(value?.toString() ?? '');
+    if (seconds == null || seconds <= 0) return null;
+    if (seconds >= 60) {
+      final minutes = (seconds / 60).ceil();
+      return '$minutes ${minutes == 1 ? 'minute' : 'minutes'}';
+    }
+    return '$seconds ${seconds == 1 ? 'second' : 'seconds'}';
+  }
+
   Future<Map<String, dynamic>?> login(String username, String password) async {
     final response = await _supabase.rpc(
       'profile_login_v1',
@@ -111,6 +124,30 @@ class AuthService {
     final data = response.data;
     final challengeId = data is Map ? data['challengeId']?.toString() : null;
     if (challengeId == null || challengeId.isEmpty) {
+      final reason = data is Map ? data['reason']?.toString() : null;
+      final wait = _recoveryWait(
+        data is Map ? data['retryAfterSeconds'] : null,
+      );
+      if (reason == 'cooldown') {
+        throw AppUserFacingException(
+          'Please wait ${wait ?? 'one minute'} before requesting another code. If you received a code, you can still use it.',
+        );
+      }
+      if (reason == 'hourly_limit') {
+        throw AppUserFacingException(
+          'Recovery is limited to five code requests per hour across Email and SMS. Try again in ${wait ?? 'about an hour'}.',
+        );
+      }
+      if (reason == 'not_eligible') {
+        throw AppUserFacingException(
+          'No active admin account with a saved ${channel == 'sms' ? 'phone number' : 'email address'} was found for that username.',
+        );
+      }
+      if (reason == 'delivery_unavailable') {
+        throw AppUserFacingException(
+          '${channel == 'sms' ? 'SMS' : 'Email'} delivery is unavailable right now. Try again later.',
+        );
+      }
       throw const AppUserFacingException(
         'No new code was sent. Use a recent code if you have one. Otherwise, wait at least a minute before retrying; recovery is limited to five requests per hour.',
       );

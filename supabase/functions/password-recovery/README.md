@@ -6,6 +6,8 @@ For a project that already has security questions deployed, apply `database/phas
 
 Apply `database/phase_password_recovery_no_password_reuse.sql` and redeploy this Edge function to reject a reset that repeats the current password.
 
+Apply `database/phase_password_recovery_reasons.sql` after `database/repair_login_recovery_username_case.sql`, then redeploy this Edge function. It returns distinct `not_eligible`, `cooldown`, and `hourly_limit` reasons with a retry delay for rate limits. The Edge function also reports `delivery_unavailable` when the email or SMS provider rejects a code. Deploy the database change before the Edge function, then deploy the Flutter app to show the new messages.
+
 Set these Edge Function secrets for email delivery using the existing EmailJS template:
 
 - `EMAILJS_SERVICE_ID`

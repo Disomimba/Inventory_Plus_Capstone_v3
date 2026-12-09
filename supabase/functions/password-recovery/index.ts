@@ -125,8 +125,11 @@ Deno.serve(async (request) => {
       });
       if (error) throw error;
       if (!data?.challenge_id) {
-        // Unknown, non-Admin, and throttled accounts cannot receive a code.
-        return reply({ challengeId: null });
+        const reason = ['not_eligible', 'cooldown', 'hourly_limit'].includes(data?.reason)
+          ? data.reason : 'unavailable';
+        const retryAfterSeconds = Number.isFinite(data?.retry_after_seconds)
+          ? Math.max(1, Math.ceil(data.retry_after_seconds)) : null;
+        return reply({ challengeId: null, reason, retryAfterSeconds });
       }
       const challengeId = data.challenge_id;
       let accepted = false;
@@ -163,7 +166,7 @@ Deno.serve(async (request) => {
         await admin.rpc('password_recovery_cancel_v1', {
           p_challenge_id: challengeId,
         });
-        return reply({ challengeId: null });
+        return reply({ challengeId: null, reason: 'delivery_unavailable' });
       }
       return reply({ challengeId });
     }

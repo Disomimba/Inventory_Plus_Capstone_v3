@@ -10,21 +10,39 @@ declare
   v_id uuid := extensions.gen_random_uuid();
   v_bytes bytea := extensions.gen_random_bytes(4);
   v_code text;
+  v_hour_count bigint;
+  v_oldest_attempt timestamptz;
+  v_latest_attempt timestamptz;
 begin
-  if v_channel not in ('sms', 'email') then return null; end if;
+  if v_channel not in ('sms', 'email') then
+    return jsonb_build_object('reason', 'invalid_channel');
+  end if;
   perform pg_advisory_xact_lock(hashtextextended('recovery:' || lower(trim(coalesce(p_username, ''))), 0));
   select * into v_profile from public.profiles
   where lower(username) = lower(trim(coalesce(p_username, ''))) and role = 'admin' and is_active;
-  if not found then return null; end if;
+  if not found then return jsonb_build_object('reason', 'not_eligible'); end if;
   v_destination := case when v_channel = 'email' then v_profile.email else v_profile.phone end;
-  if nullif(trim(coalesce(v_destination, '')), '') is null then return null; end if;
-  if exists (
-    select 1 from private.password_recovery_challenges
-    where profile_id = v_profile.id and created_at > now() - interval '60 seconds'
-  ) or (
-    select count(*) from private.password_recovery_challenges
-    where profile_id = v_profile.id and created_at > now() - interval '1 hour'
-  ) >= 5 then return null; end if;
+  if nullif(trim(coalesce(v_destination, '')), '') is null then
+    return jsonb_build_object('reason', 'not_eligible');
+  end if;
+  select count(*), min(created_at), max(created_at)
+  into v_hour_count, v_oldest_attempt, v_latest_attempt
+  from private.password_recovery_challenges
+  where profile_id = v_profile.id and created_at > now() - interval '1 hour';
+  if v_hour_count >= 5 then
+    return jsonb_build_object(
+      'reason', 'hourly_limit',
+      'retry_after_seconds', greatest(1, ceil(extract(epoch from
+        (v_oldest_attempt + interval '1 hour' - now())))::integer)
+    );
+  end if;
+  if v_latest_attempt > now() - interval '60 seconds' then
+    return jsonb_build_object(
+      'reason', 'cooldown',
+      'retry_after_seconds', greatest(1, ceil(extract(epoch from
+        (v_latest_attempt + interval '60 seconds' - now())))::integer)
+    );
+  end if;
 
   v_code := lpad((mod(
     (get_byte(v_bytes, 0)::bigint << 24) +
