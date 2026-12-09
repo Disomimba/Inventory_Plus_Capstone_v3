@@ -112,7 +112,7 @@ class AuthService {
     final challengeId = data is Map ? data['challengeId']?.toString() : null;
     if (challengeId == null || challengeId.isEmpty) {
       throw const AppUserFacingException(
-        'No code was sent. Check the username or try again later. If you are an admin, you can also use security questions. Staff should ask an administrator for help.',
+        'No new code was sent. Use a recent code if you have one. Otherwise, wait at least a minute before retrying; recovery is limited to five requests per hour.',
       );
     }
     return challengeId;
