@@ -929,10 +929,14 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
     width: double.infinity,
     child: OutlinedButton(
       onPressed: () {
-        Navigator.pop(dialogContext, kIsWeb ? null : source);
-        // A web file chooser must start in this tap handler. Waiting for
-        // showDialog to complete loses the browser's user activation.
-        if (kIsWeb) unawaited(_selectPhoto(source));
+        if (kIsWeb) {
+          // Start the chooser before changing routes so private browsers keep
+          // the tap's user activation through input.click().
+          unawaited(_selectPhoto(source));
+          Navigator.pop(dialogContext);
+        } else {
+          Navigator.pop(dialogContext, source);
+        }
       },
       style: OutlinedButton.styleFrom(
         backgroundColor: _bg,
