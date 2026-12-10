@@ -1295,9 +1295,19 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         (!requiresPasswordGate || _passwordGateProfileResolved)) {
       return;
     }
+    // The session is re-read every few seconds and each read publishes a new
+    // snapshot object. Only rotate the forced-password form when the account
+    // or its must-change flag actually changes; otherwise the form would be
+    // rebuilt mid-typing and lose what the user entered. A repeated Admin
+    // reset while the flag stays true is still caught on submit, because the
+    // server re-checks the temporary password in changePassword.
+    final previous = _currentProfile;
+    final passwordGateChanged =
+        previous?.id != profile?.id ||
+        previous?.mustChangePassword != profile?.mustChangePassword;
     setState(() {
       _currentProfile = profile;
-      _currentProfileRevision++;
+      if (passwordGateChanged) _currentProfileRevision++;
       if (requiresPasswordGate) {
         _passwordGateProfileResolved = true;
         _passwordGateProfileLoadFailed = false;
@@ -2342,9 +2352,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       body: SafeArea(
         child: Center(
           child: ChangePasswordDialog(
-            // Every canonical current-profile publication rotates this key.
-            // A repeated Admin reset therefore discards verification against
-            // the previous temporary password, even when the flag stays true.
+            // Rotates only when the account or its must-change flag changes,
+            // so periodic session refreshes keep the typed fields intact.
             key: ValueKey<int>(_currentProfileRevision),
             controller: widget.controller,
             forced: true,
