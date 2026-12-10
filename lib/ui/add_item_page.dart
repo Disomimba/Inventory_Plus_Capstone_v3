@@ -536,6 +536,8 @@ class _AddItemPageState extends State<AddItemPage> {
                                   "Price (₱)",
                                   LucideIcons.banknote,
                                   isNumber: true,
+                                  customValidator: (value) =>
+                                      _validateAmount(value, allowZero: false),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -555,6 +557,8 @@ class _AddItemPageState extends State<AddItemPage> {
                             "Initial Stock",
                             LucideIcons.archive,
                             isNumber: true,
+                            customValidator: (value) =>
+                                _validateAmount(value, allowZero: true),
                           ),
 
                           const SizedBox(height: 16),
@@ -888,6 +892,19 @@ class _AddItemPageState extends State<AddItemPage> {
         ),
       ),
     );
+  }
+
+  // Test case INV-020: "-5" parsed as a number, so the form submitted and the
+  // server answered with a generic save error. Reject negative (and, for
+  // price, zero) amounts right on the field.
+  String? _validateAmount(String? value, {required bool allowZero}) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return 'Required';
+    final amount = double.tryParse(text);
+    if (amount == null || !amount.isFinite) return 'Must be a number';
+    if (amount < 0) return 'Must not be negative';
+    if (!allowZero && amount == 0) return 'Must be greater than 0';
+    return null;
   }
 
   Widget _buildTextField(

@@ -4823,7 +4823,7 @@ class _PosCartPageState extends State<PosCartPage> {
                   controller: _productSearchController,
                   style: const TextStyle(fontSize: 13, color: _cashierInk),
                   decoration: InputDecoration(
-                    hintText: 'Search by name, SKU, or color',
+                    hintText: 'Search by name, SKU, brand, model or color',
                     hintStyle: const TextStyle(
                       fontSize: 12,
                       color: _cashierMuted,

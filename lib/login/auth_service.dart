@@ -140,7 +140,7 @@ class AuthService {
       }
       if (reason == 'not_eligible') {
         throw AppUserFacingException(
-          'No active admin account with a saved ${channel == 'sms' ? 'phone number' : 'email address'} was found for that username.',
+          'No code was sent. Staff accounts cannot reset their own password: ask your administrator to reset it. Admins need a saved ${channel == 'sms' ? 'phone number' : 'email address'} for this option.',
         );
       }
       if (reason == 'delivery_unavailable') {
@@ -149,7 +149,10 @@ class AuthService {
         );
       }
       throw const AppUserFacingException(
-        'No new code was sent. Use a recent code if you have one. Otherwise, wait at least a minute before retrying; recovery is limited to five requests per hour.',
+        // The server does not always say why no code was issued (older
+        // deployments drop the reason). Staff accounts are never eligible, so
+        // point them to the administrator first (test case AUTH-031).
+        'No code was sent. If you are staff, ask your administrator to reset your password. Admins: use a recent code if you have one, or wait a minute and try again (limit: five requests per hour).',
       );
     }
     return challengeId;

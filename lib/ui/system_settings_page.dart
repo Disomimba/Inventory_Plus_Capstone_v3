@@ -1548,11 +1548,34 @@ class _SystemSettingsPageState extends State<SystemSettingsPage> {
             final name = nameCtrl.text.trim();
             final symbol = symbolCtrl.text.trim();
 
+            // Test case SET-006: adding "Pieces"/"pcs" again created a second
+            // identical unit. Block names or symbols already in use
+            // (ignoring case and the unit being edited).
+            bool taken(String value, String Function(MeasurementUnit) field) =>
+                _measurements.any(
+                  (unit) =>
+                      unit.id != existing?.id &&
+                      field(unit).trim().toLowerCase() == value.toLowerCase(),
+                );
+            final nameTaken = name.isNotEmpty && taken(name, (u) => u.name);
+            final symbolTaken =
+                symbol.isNotEmpty && taken(symbol, (u) => u.symbol);
+
             setModalState(() {
-              nameError = name.isEmpty ? "Measurement name is required" : null;
-              symbolError = symbol.isEmpty ? "Symbol/Unit is required" : null;
+              nameError = name.isEmpty
+                  ? "Measurement name is required"
+                  : nameTaken
+                  ? "A measurement with this name already exists"
+                  : null;
+              symbolError = symbol.isEmpty
+                  ? "Symbol/Unit is required"
+                  : symbolTaken
+                  ? "This symbol is already used by another measurement"
+                  : null;
             });
-            if (name.isEmpty || symbol.isEmpty) return;
+            if (name.isEmpty || symbol.isEmpty || nameTaken || symbolTaken) {
+              return;
+            }
 
             setModalState(() => saving = true);
             try {

@@ -639,7 +639,12 @@ class StoreMapState extends State<StoreMap>
     final snapped = doorPlacement?.position ??
         (details.data == ElementType.door
             ? position
-            : _snapObjectNearWall(element, position, size, 0.0));
+            : _nearestFreeSpot(
+                element,
+                _snapObjectNearWall(element, position, size, 0.0),
+                size,
+                0.0,
+              ));
     final rotation = doorPlacement?.rotation ?? 0.0;
     setState(() {
       _hoveredElementId = null;
@@ -684,9 +689,14 @@ class StoreMapState extends State<StoreMap>
       });
       return;
     }
-    final snapped = doorPlacement?.position ??
-        _snapObjectNearWall(element, position, size, 0.0);
     final rotation = doorPlacement?.rotation ?? 0.0;
+    final snapped = doorPlacement?.position ??
+        _nearestFreeSpot(
+          element,
+          _snapObjectNearWall(element, position, size, 0.0),
+          size,
+          rotation,
+        );
     element.position = snapped;
     element.rotation = rotation;
     if (!_hasCollision(element, snapped, size, rotation)) {
@@ -724,11 +734,19 @@ class StoreMapState extends State<StoreMap>
       AppToast.error(context, 'Place the door on a wall.');
       return;
     }
-    final snapped = doorPlacement?.position ??
-        _snapObjectNearWall(element, position, size, 0);
     final rotation = doorPlacement?.rotation ?? 0.0;
+    final snapped = doorPlacement?.position ??
+        _nearestFreeSpot(
+          element,
+          _snapObjectNearWall(element, position, size, 0),
+          size,
+          rotation,
+        );
     if (_hasCollision(element, snapped, size, rotation)) {
-      AppToast.error(context, 'Cannot place an element over another fixture.');
+      AppToast.error(
+        context,
+        'No free space here. Choose an empty area of the map.',
+      );
       return;
     }
     element.position = snapped;
@@ -740,6 +758,42 @@ class StoreMapState extends State<StoreMap>
     widget.onManageSelectionChanged?.call(element);
     widget.onLayoutEdited?.call();
     widget.onPlacementCompleted?.call();
+  }
+
+  // Test case MAP-007/MAP-008: a click near (but touching) another fixture
+  // used to be rejected outright, because the wall snap above only moves away
+  // from walls. Search the surrounding 40-unit grid cells for the closest spot
+  // that is clear of every fixture before giving up.
+  Offset _nearestFreeSpot(
+    MapElement element,
+    Offset start,
+    Size size,
+    double rotation,
+  ) {
+    if (element.type == ElementType.door ||
+        !_hasCollision(element, start, size, rotation)) {
+      return start;
+    }
+    const step = 40.0;
+    const maxRings = 4;
+    for (var ring = 1; ring <= maxRings; ring++) {
+      Offset? best;
+      var bestDistance = double.infinity;
+      for (var ix = -ring; ix <= ring; ix++) {
+        for (var iy = -ring; iy <= ring; iy++) {
+          if (ix.abs() != ring && iy.abs() != ring) continue;
+          final candidate = start + Offset(ix * step, iy * step);
+          if (_hasCollision(element, candidate, size, rotation)) continue;
+          final distance = (candidate - start).distanceSquared;
+          if (distance < bestDistance) {
+            best = candidate;
+            bestDistance = distance;
+          }
+        }
+      }
+      if (best != null) return best;
+    }
+    return start;
   }
 
   Offset _snapToGrid(Offset position, Size size, ElementType type) {

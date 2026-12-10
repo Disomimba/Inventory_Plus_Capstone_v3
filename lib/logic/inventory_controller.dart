@@ -1120,8 +1120,35 @@ class InventoryController {
     }
   }
 
+  // Test case SET-006: check the saved list (not only this client's copy)
+  // so another admin's unit with the same name or symbol is also caught.
+  Future<void> _ensureMeasurementIsUnique(
+    String name,
+    String symbol, {
+    String? excludeId,
+  }) async {
+    final rows = await supabase.from('measurements').select('id, name, symbol');
+    final wantedName = name.trim().toLowerCase();
+    final wantedSymbol = symbol.trim().toLowerCase();
+    for (final row in rows) {
+      if (excludeId != null && row['id'].toString() == excludeId) continue;
+      if ((row['name'] ?? '').toString().trim().toLowerCase() == wantedName) {
+        throw const AppUserFacingException(
+          'A measurement with this name already exists.',
+        );
+      }
+      if ((row['symbol'] ?? '').toString().trim().toLowerCase() ==
+          wantedSymbol) {
+        throw const AppUserFacingException(
+          'This symbol is already used by another measurement.',
+        );
+      }
+    }
+  }
+
   Future<void> addMeasurement(String name, String symbol) async {
     try {
+      await _ensureMeasurementIsUnique(name, symbol);
       final response = await supabase
           .from('measurements')
           .insert({'name': name, 'symbol': symbol})
@@ -1147,6 +1174,7 @@ class InventoryController {
 
   Future<void> updateMeasurement(String id, String name, String symbol) async {
     try {
+      await _ensureMeasurementIsUnique(name, symbol, excludeId: id);
       final response = await supabase
           .from('measurements')
           .update({'name': name, 'symbol': symbol})
@@ -2420,24 +2448,38 @@ class InventoryController {
     final item = _items[index];
     if (normalizedLevel == (item.shelfLevel ?? '').trim()) return;
 
-    if (useStage6b7SecureProductAccess) {
-      await supabase.rpc(
-        'product_shelf_bin_update_v1',
-        params: <String, dynamic>{
-          'p_session_token': _requireSessionToken(),
-          'p_product_id': itemId,
-          'p_shelf_level': normalizedLevel,
-          'p_bin_number': item.binNumber,
-        },
+    // Test case MAP-018: the old direct `products` update was blocked by
+    // row-level security (anon may only SELECT) and changed 0 rows without an
+    // error, so the chosen level never saved. Save through the same
+    // session-checked function the Inventory edit form uses, keeping every
+    // other field as it is.
+    final saved = await supabase.rpc(
+      'product_details_update_v4',
+      params: <String, dynamic>{
+        'p_session_token': _requireSessionToken(),
+        'p_product_id': item.id,
+        'p_product_name': item.name,
+        'p_sku': item.sku,
+        'p_product_price': item.price,
+        'p_description': item.description,
+        'p_manufacturer': item.manufacturer,
+        'p_model': item.model,
+        'p_product_size': item.productSize,
+        'p_color': item.color,
+        'p_category': item.category,
+        'p_map_element_id': item.locationId,
+        'p_shelf_level': normalizedLevel.isEmpty ? null : normalizedLevel,
+        'p_bin_number': item.binNumber,
+        'p_image_url': item.imageUrl,
+        'p_unit': item.unit,
+        'p_max_quantity': item.maxQuantity,
+        'p_requires_loading': item.requiresLoading,
+      },
+    );
+    if (saved != true) {
+      throw const AppUserFacingException(
+        'Product level was not saved. Refresh inventory and try again.',
       );
-    } else {
-      await supabase
-          .from('products')
-          .update({
-            'shelf_level': normalizedLevel.isEmpty ? null : normalizedLevel,
-          })
-          .eq('id', itemId)
-          .eq('location_id', locationId);
     }
     if (activeLocationId != locationId) {
       throw StateError('Store location changed while saving the level.');
@@ -2460,11 +2502,17 @@ class InventoryController {
     String query,
     String category,
   ) {
+    final needle = query.trim().toLowerCase();
     final filtered = source.where((item) {
+      // Test case POS-009: brand (manufacturer) and model were not searched,
+      // so "Boysen" found nothing in the Register.
       final matchesSearch =
-          item.name.toLowerCase().contains(query.toLowerCase()) ||
-          item.sku.toLowerCase().contains(query.toLowerCase()) ||
-          (item.color ?? '').toLowerCase().contains(query.toLowerCase());
+          needle.isEmpty ||
+          item.name.toLowerCase().contains(needle) ||
+          item.sku.toLowerCase().contains(needle) ||
+          (item.color ?? '').toLowerCase().contains(needle) ||
+          (item.manufacturer ?? '').toLowerCase().contains(needle) ||
+          (item.model ?? '').toLowerCase().contains(needle);
 
       final matchesCategory =
           category == 'All' ||
