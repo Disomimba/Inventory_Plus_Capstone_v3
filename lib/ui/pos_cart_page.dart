@@ -3083,7 +3083,7 @@ class _PosCartPageState extends State<PosCartPage> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               const Text(
-                                'SALES INVOICE',
+                                'DIGITAL RECEIPT',
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold,

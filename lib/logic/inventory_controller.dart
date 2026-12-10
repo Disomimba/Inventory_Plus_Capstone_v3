@@ -4928,43 +4928,44 @@ class InventoryController {
       return false;
     }
 
-    try {
-      final updatedRows = await supabase
-          .from('orders')
-          .update({
-            'assigned_helper_id': helperId,
-            'assigned_helper_name': helperName.toString().trim(),
-            'assigned_at': DateTime.now().toIso8601String(),
-          })
-          .eq('id', orderId)
-          .eq('location_id', locationId)
-          .eq('status', 'pending')
-          .isFilter('assigned_helper_id', null)
-          .select('id');
+    final sessionToken = _sessionToken;
+    if (sessionToken == null || sessionToken.isEmpty) {
+      debugPrint(
+        '[Orders] CLAIM FAILED order=$orderId reason=missing app session',
+      );
+      return false;
+    }
 
-      if (updatedRows.isNotEmpty) {
+    try {
+      // The app connects with the anon key, which row-level security lets read
+      // orders but not update them, so a direct table update silently matches
+      // nothing. Assignment goes through the database-owned reconciliation
+      // instead: it validates the session, applies the store's assignment
+      // rules (fewest active orders, then first online) and stamps server time.
+      await supabase.rpc(
+        'auto_assign_pending_orders_v1',
+        params: {'p_session_token': sessionToken},
+      );
+
+      // Do not wait for the realtime round trip before updating this client.
+      await _refreshOrdersFromDatabase();
+
+      final CustomerOrder? refreshedOrder = orderById(orderId);
+      final claimed =
+          refreshedOrder != null &&
+          refreshedOrder.status == 'pending' &&
+          refreshedOrder.assignedHelperId != null &&
+          refreshedOrder.assignedHelperId.toString() == helperId.toString();
+      if (claimed) {
         debugPrint(
           '[Orders] CLAIMED order=$orderId '
           'helper=$helperId '
           'name=${helperName.toString().trim()}',
         );
-
-        // Do not wait for the realtime round trip before updating this client.
-        await _refreshOrdersFromDatabase();
-
-        return true;
       }
-
-      // No row matched. Usually this means another Helper claimed it first.
-      await _refreshOrdersFromDatabase();
-
-      final CustomerOrder? refreshedOrder = orderById(orderId);
-
-      // Allow another tab/session belonging to the same Helper.
-      return refreshedOrder != null &&
-          refreshedOrder.status == 'pending' &&
-          refreshedOrder.assignedHelperId != null &&
-          refreshedOrder.assignedHelperId.toString() == helperId.toString();
+      // false here usually means the rules gave the order to another Helper;
+      // the queue page only warns when the order is still unassigned.
+      return claimed;
     } catch (error, stackTrace) {
       debugPrint('[Orders] CLAIM ERROR order=$orderId error=$error');
       debugPrintStack(stackTrace: stackTrace);

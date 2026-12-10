@@ -19,25 +19,24 @@ declare
   v_helper_name public.profiles.name%type;
   v_assigned_at timestamptz;
   v_auto_assign boolean := true;
-  v_max_active integer := 3;
 begin
   select session_profile.role,
          session_profile.location_id
     into v_role, v_location_id
     from private.require_app_session_v1(p_session_token) session_profile;
 
-  if not found or v_role not in ('admin', 'staff', 'cashier', 'helper') then
+  if not found or v_role not in ('admin', 'staff', 'cashier', 'helper', 'bodegero') then
     raise exception 'Application session is invalid or expired';
   end if;
 
-  select coalesce(settings.auto_assign_orders, true),
-         coalesce(settings.max_active_orders_per_helper, 3)
-    into v_auto_assign, v_max_active
+  -- No per-Helper cap: every online Helper is eligible; workload only orders
+  -- the candidates (fewest active orders first).
+  select coalesce(settings.auto_assign_orders, true)
+    into v_auto_assign
     from public.store_settings settings
    where settings.location_id = v_location_id;
   if not found then
     v_auto_assign := true;
-    v_max_active := 3;
   end if;
   if not v_auto_assign then return; end if;
 
@@ -53,6 +52,11 @@ begin
      where pending.location_id = v_location_id
        and lower(pending.status) = 'pending'
        and pending.assigned_helper_id is null
+       -- Orders that are only heavy items go to the Bodegero loading queue.
+       and exists (
+         select 1 from jsonb_array_elements(pending.items) item
+         where item ->> 'requires_loading' is distinct from 'true'
+       )
      order by pending.created_at asc, pending.id asc
      for update skip locked
   loop
@@ -68,8 +72,7 @@ begin
       left join lateral (
         select count(*) filter (
                  where lower(work.status) in ('pending', 'prepared')
-               )::integer as active_count,
-               max(work.assigned_at) as last_assigned_at
+               )::integer as active_count
           from public.orders work
          where work.location_id = v_location_id
            -- orders.assigned_helper_id is text while profiles.id is bigint.
@@ -82,9 +85,10 @@ begin
        and presence.last_seen_at >= clock_timestamp() - interval '2 minutes'
        and lower(presence.user_role) = 'helper'
        and lower(profile.role) = 'helper'
-       and coalesce(workload.active_count, 0) < v_max_active
+     -- 1. fewest active orders, 2. first online (earliest sign-in),
+     -- 3. stable id tie-break.
      order by coalesce(workload.active_count, 0) asc,
-              workload.last_assigned_at asc nulls first,
+              presence.logged_in_at asc nulls last,
               profile.id asc
      limit 1;
 

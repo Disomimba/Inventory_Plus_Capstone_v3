@@ -76,6 +76,7 @@ class _HelperPresence extends StaffPresenceService {
         userId: 'helper-1',
         userName: 'Helper One',
         userRole: 'helper',
+        sessionToken: 'test-session',
       );
 
   @override
