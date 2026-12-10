@@ -125,7 +125,10 @@ Deno.serve(async (request) => {
       });
       if (error) throw error;
       if (!data?.challenge_id) {
-        const reason = ['not_eligible', 'cooldown', 'hourly_limit'].includes(data?.reason)
+        // not_admin: unknown, staff, or disabled username (checked first).
+        // no_destination: Admin without a saved phone/email for this channel.
+        const reason = ['not_admin', 'no_destination', 'not_eligible', 'cooldown', 'hourly_limit']
+          .includes(data?.reason)
           ? data.reason : 'unavailable';
         const retryAfterSeconds = Number.isFinite(data?.retry_after_seconds)
           ? Math.max(1, Math.ceil(data.retry_after_seconds)) : null;

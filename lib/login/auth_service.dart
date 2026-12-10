@@ -138,9 +138,23 @@ class AuthService {
           'Recovery is limited to five code requests per hour across Email and SMS. Try again in ${wait ?? 'about an hour'}.',
         );
       }
-      if (reason == 'not_eligible') {
+      // The server checks the role first: unknown, staff, and disabled
+      // usernames get not_admin before anything else is looked at.
+      if (reason == 'not_admin') {
+        throw const AppUserFacingException(
+          'This is not an admin account. Ask your administrator to reset your password.',
+        );
+      }
+      if (reason == 'no_destination') {
         throw AppUserFacingException(
-          'No code was sent. Staff accounts cannot reset their own password: ask your administrator to reset it. Admins need a saved ${channel == 'sms' ? 'phone number' : 'email address'} for this option.',
+          channel == 'sms'
+              ? 'No phone number is saved for this admin. Use Email or Security questions.'
+              : 'No email address is saved for this admin. Use SMS or Security questions.',
+        );
+      }
+      if (reason == 'not_eligible') {
+        throw const AppUserFacingException(
+          'No code was sent. Ask your administrator to reset your password.',
         );
       }
       if (reason == 'delivery_unavailable') {
@@ -149,10 +163,7 @@ class AuthService {
         );
       }
       throw const AppUserFacingException(
-        // The server does not always say why no code was issued (older
-        // deployments drop the reason). Staff accounts are never eligible, so
-        // point them to the administrator first (test case AUTH-031).
-        'No code was sent. If you are staff, ask your administrator to reset your password. Admins: use a recent code if you have one, or wait a minute and try again (limit: five requests per hour).',
+        'No code was sent. Please try again in a minute.',
       );
     }
     return challengeId;
