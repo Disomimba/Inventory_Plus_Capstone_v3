@@ -16,7 +16,13 @@ class AppLogger {
   }
 
   static void error(String message, {Object? error, StackTrace? stackTrace}) {
-    if (!kDebugMode) return;
+    if (!kDebugMode) {
+      // Keep a one-line error in release consoles (debugPrint is silenced
+      // there) so production failures can still be diagnosed.
+      // ignore: avoid_print
+      print('[ERROR] $message${error == null ? '' : ': $error'}');
+      return;
+    }
     debugPrint(error == null ? message : '$message: $error');
     if (stackTrace != null) debugPrintStack(stackTrace: stackTrace);
   }
