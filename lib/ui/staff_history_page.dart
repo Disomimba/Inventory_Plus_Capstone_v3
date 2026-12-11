@@ -245,8 +245,28 @@ class _StaffHistoryPageState extends State<StaffHistoryPage> {
         value.toString() == userId;
   }
 
+  /// The time of this user's own action on the order. It mirrors the
+  /// `event_at` rule in `history_page_v1`, which decides which day/week/month
+  /// an order is listed under. `CustomerOrder.eventAt` also counts other
+  /// people's actions (e.g. a helper's assignment), so showing it could put a
+  /// time from another day on a row inside the selected period.
   DateTime _activityDate(CustomerOrder order) {
-    return order.eventAt;
+    DateTime? mine(String? actorId, DateTime? at) =>
+        _sameUser(actorId) ? at : null;
+    final candidates = _isHelper
+        ? <DateTime?>[
+            mine(order.assignedHelperId, order.assignedAt),
+            mine(order.preparedById, order.preparedAt),
+          ]
+        : <DateTime?>[
+            mine(order.createdById, order.createdAt),
+            mine(order.completedById, order.completedAt),
+            mine(order.cancelledById, order.cancelledAt),
+            mine(order.returnedById, order.returnedAt),
+          ];
+    final own = candidates.whereType<DateTime>();
+    if (own.isEmpty) return order.createdAt;
+    return own.reduce((latest, value) => value.isAfter(latest) ? value : latest);
   }
 
   String _myActionLabel(CustomerOrder order) {
