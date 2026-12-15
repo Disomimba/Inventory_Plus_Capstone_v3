@@ -702,22 +702,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                 const SizedBox(height: 24),
                 _kpis(narrow),
                 const SizedBox(height: 20),
-                _salesPerformanceCard(),
-                const SizedBox(height: 20),
-                _productPerformanceCard(),
-                const SizedBox(height: 20),
                 sideBySide
-                    ? IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(child: _categoryCard()),
-                            const SizedBox(width: 20),
-                            Expanded(
-                              child: _weekdayCard(matchCategoryHeight: true),
-                            ),
-                          ],
-                        ),
+                    ? _equalHeightCards(
+                        _categoryCard(),
+                        _weekdayCard(matchCategoryHeight: true),
                       )
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -728,9 +716,23 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                         ],
                       ),
                 const SizedBox(height: 20),
-                _comparisonCard(),
+                sideBySide
+                    ? _equalHeightCards(
+                        _deadStockCard(),
+                        _productPerformanceCard(),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _deadStockCard(),
+                          const SizedBox(height: 20),
+                          _productPerformanceCard(),
+                        ],
+                      ),
                 const SizedBox(height: 20),
-                _deadStockCard(),
+                _salesPerformanceCard(),
+                const SizedBox(height: 20),
+                _comparisonCard(),
               ],
             ),
           ),
@@ -738,6 +740,14 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       },
     );
   }
+
+  Widget _equalHeightCards(Widget left, Widget right) => Table(
+    columnWidths: const {1: FixedColumnWidth(20)},
+    defaultVerticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
+    children: [
+      TableRow(children: [left, const SizedBox(width: 20), right]),
+    ],
+  );
 
   Widget _header(bool narrow) {
     final heading = Column(
@@ -1558,9 +1568,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     final averages = _weekdayAverages();
     final maxValue = averages.reduce(math.max);
-    // The parent IntrinsicHeight matches the actual outer card heights.
-    // This also lets the bars use the extra desktop height productively,
-    // while leaving a compact 140 px chart for stacked mobile cards.
+    // Give the desktop chart more space for longer category lists; the paired
+    // cards share their final height. Stacked cards use a compact chart.
     final categoryCount = math.min(8, _categorySales.length);
     final chartHeight = matchCategoryHeight
         ? 140.0 + 42.0 * math.max(0, categoryCount - 2)

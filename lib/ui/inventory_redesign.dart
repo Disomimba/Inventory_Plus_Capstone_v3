@@ -1198,6 +1198,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                                 _inventoryHeading('Product', 5),
                                 _inventoryHeading('Category', 2),
                                 _inventoryHeading('Location', 3),
+                                _inventoryHeading('Current stock', 2),
                                 _inventoryHeading('Stock coverage (7d)', 4),
                                 _inventoryHeading('Price', 2, right: 16),
                                 _inventoryHeading('Status', 2),
@@ -1428,6 +1429,15 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                 flex: 3,
                 child: Text(
                   _inventoryLocation(item),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: _ink),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  '${_qty(item.quantity)} ${item.unit}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 11, color: _ink),

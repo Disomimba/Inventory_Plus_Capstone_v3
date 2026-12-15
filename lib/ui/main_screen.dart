@@ -351,6 +351,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
     if (index == _currentIndex) return;
 
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _currentIndex = index;
 
@@ -373,6 +374,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }) {
     if (index < 0 || index >= _mainSections.length) return;
     final changed = index != _currentIndex;
+    if (changed) FocusManager.instance.primaryFocus?.unfocus();
     if (changed || updateState != null) {
       setState(() {
         updateState?.call();
