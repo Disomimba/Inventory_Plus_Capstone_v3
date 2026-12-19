@@ -27,6 +27,27 @@ void main() {
     );
   });
 
+  test('the alert names the requester for every staff role', () {
+    const roles = {
+      'cashier': 'Cashier',
+      'helper': 'Helper',
+      'bodegero': 'Bodegero',
+      'staff': 'Staff',
+    };
+    for (final MapEntry(key: role, value: label) in roles.entries) {
+      final pending = PendingStockRequest.fromJson({
+        ...json('restock', 5),
+        'requested_by_name': 'Ana',
+        'requested_by_role': role,
+      });
+      expect(
+        pending.message,
+        startsWith('Restock already requested by Ana ($label) on Dec 20'),
+        reason: role,
+      );
+    }
+  });
+
   test('restock message names who requested it and when', () {
     final pending = PendingStockRequest.fromJson(json('restock', 10));
     expect(pending.type, InventoryApprovalType.restock);
