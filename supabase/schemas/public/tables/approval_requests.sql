@@ -63,6 +63,12 @@ CREATE INDEX approval_requests_location_status_requested_idx ON public.approval_
 
 CREATE INDEX approval_requests_requester_requested_idx ON public.approval_requests USING btree (location_id, requested_by_id, requested_at DESC);
 
+-- At most one pending restock and one pending write-off per item per location.
+CREATE UNIQUE INDEX approval_requests_stock_pending_unique
+  ON public.approval_requests USING btree (location_id, product_id, request_type)
+  WHERE ((request_type = ANY (ARRAY['restock'::text, 'write_off'::text]))
+    AND (status = 'pending'::text));
+
 CREATE UNIQUE INDEX approval_requests_discount_active_unique
   ON public.approval_requests USING btree
   (location_id, requested_by_id, checkout_token, cart_fingerprint)

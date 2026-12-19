@@ -2479,6 +2479,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             DashboardPage(
               controller: widget.controller,
               isActive: _currentIndex == dashboardIndex,
+              storeHoursSettings: _adminStoreHoursSettings,
               onViewTransactions: () {
                 _selectMainIndex(
                   ordersActivityIndex,

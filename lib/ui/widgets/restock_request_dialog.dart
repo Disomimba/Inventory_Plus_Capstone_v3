@@ -10,6 +10,7 @@ import '../../services/app_logger.dart';
 import 'app_dialog.dart';
 import 'app_toast.dart';
 import 'approval_proof_picker.dart';
+import 'pending_stock_request_notice.dart';
 
 const Color _accent = Color(0xFFC83D08);
 const String _fontFam = 'Hellix';
@@ -72,6 +73,17 @@ Future<void> showRestockRequestDialog({
   required InventoryItem item,
 }) async {
   final currentItem = controller.findAnyItemById(item.id) ?? item;
+  // Only one pending restock per item: if someone already requested it, say
+  // so instead of opening the form.
+  if (await showPendingStockRequestNoticeIfAny(
+    context,
+    controller: controller,
+    item: currentItem,
+    type: InventoryApprovalType.restock,
+  )) {
+    return;
+  }
+  if (!context.mounted) return;
   final qtyCtrl = TextEditingController();
   final unit = currentItem.unit;
   final allowDecimals = const {

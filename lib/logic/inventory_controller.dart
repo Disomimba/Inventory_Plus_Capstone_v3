@@ -1613,6 +1613,27 @@ class InventoryController {
     return request;
   }
 
+  /// The restock or write-off ([type]) already waiting for Admin review for
+  /// [productId] at the active location, or null when it can be requested.
+  Future<PendingStockRequest?> fetchPendingStockRequest(
+    String productId,
+    InventoryApprovalType type,
+  ) async {
+    final response = await supabase.rpc(
+      'pending_stock_request_for_product_v1',
+      params: <String, dynamic>{
+        'p_session_token': _requireSessionToken(),
+        'p_product_id': productId,
+        'p_request_type': type.databaseValue,
+      },
+    );
+    if (response is! Map) return null;
+    return PendingStockRequest.fromJson(
+      Map<String, dynamic>.from(response),
+      fallbackType: type,
+    );
+  }
+
   Future<List<InventoryApprovalRequest>>
   fetchMyInventoryApprovalRequests() async {
     if (!canRequestInventoryApproval) {
@@ -1797,25 +1818,30 @@ class InventoryController {
     final locationId = activeLocationId;
     for (final status in const ['approved', 'pending', 'rejected']) {
       for (var page = 1; page <= 20; page++) {
-        final response = Map<String, dynamic>.from(await supabase.rpc(
-          'approval_requests_page_v1',
-          params: <String, dynamic>{
-            'p_session_token': _requireSessionToken(),
-            'p_status': status,
-            'p_page': page,
-            'p_page_size': 100,
-          },
-        ) as Map);
+        final response = Map<String, dynamic>.from(
+          await supabase.rpc(
+                'approval_requests_page_v1',
+                params: <String, dynamic>{
+                  'p_session_token': _requireSessionToken(),
+                  'p_status': status,
+                  'p_page': page,
+                  'p_page_size': 100,
+                },
+              )
+              as Map,
+        );
         if (accountId != currentUserId || locationId != activeLocationId) {
           throw StateError('Approval scope changed during verification.');
         }
         final records = response['records'] as List<dynamic>? ?? const [];
         for (final record in records) {
           final row = InventoryApprovalRequest.fromJson(
-            Map<String, dynamic>.from(record as Map));
+            Map<String, dynamic>.from(record as Map),
+          );
           if (row.id == requestId && row.locationId == locationId) return row;
         }
-        if (page * 100 >= ((response['total_count'] as num?)?.toInt() ?? 0)) break;
+        if (page * 100 >= ((response['total_count'] as num?)?.toInt() ?? 0))
+          break;
       }
     }
     return null;
@@ -1850,13 +1876,16 @@ class InventoryController {
       },
     );
     if (kDebugMode) {
-      debugPrint('[ApprovalTiming] approval_rpc_ms=${approvalRpcTimer.elapsedMilliseconds}');
+      debugPrint(
+        '[ApprovalTiming] approval_rpc_ms=${approvalRpcTimer.elapsedMilliseconds}',
+      );
     }
     final request = InventoryApprovalRequest.fromJson(
       Map<String, dynamic>.from(response as Map),
     );
     _invalidateApprovalPages(refreshVisible: true);
-    if (approve && request.type == InventoryApprovalType.restock &&
+    if (approve &&
+        request.type == InventoryApprovalType.restock &&
         request.transactionId != null) {
       // The RPC has committed. Refresh and notification delivery continue in
       // the background so neither can delay the authoritative approval result.
@@ -1865,10 +1894,14 @@ class InventoryController {
         try {
           await _refreshInventoryFromDatabase();
         } catch (_) {
-          debugPrint('[InventoryController] Approved inventory refresh pending');
+          debugPrint(
+            '[InventoryController] Approved inventory refresh pending',
+          );
         } finally {
           if (kDebugMode) {
-            debugPrint('[ApprovalTiming] inventory_refresh_ms=${refreshTimer.elapsedMilliseconds}');
+            debugPrint(
+              '[ApprovalTiming] inventory_refresh_ms=${refreshTimer.elapsedMilliseconds}',
+            );
           }
         }
       }());
@@ -2252,6 +2285,12 @@ class InventoryController {
         "This order's assignment has already changed.",
       );
     }
+    if (details.contains('stock_request_already_pending') ||
+        details.contains('write_off_already_reported') ||
+        details.contains('approval_requests_stock_pending_unique') ||
+        details.contains('approval_requests_write_off_pending_unique')) {
+      throw AppUserFacingException(_alreadyPendingMessage(error));
+    }
     if (details.contains('approval_submission_conflict')) {
       throw const AppUserFacingException(
         'This request has already been submitted.',
@@ -2280,6 +2319,22 @@ class InventoryController {
     }
 
     throw error;
+  }
+
+  static String _alreadyPendingMessage(Object error) {
+    if (error is PostgrestException) {
+      try {
+        final detail = jsonDecode(error.details?.toString() ?? '');
+        if (detail is Map) {
+          return PendingStockRequest.fromJson(
+            Map<String, dynamic>.from(detail),
+          ).message;
+        }
+      } on FormatException {
+        // Fall through to the generic message.
+      }
+    }
+    return 'This item already has the same request waiting for Admin review.';
   }
 
   Future<bool> _isInOpenOrder(String productId) async {
@@ -3204,8 +3259,9 @@ class InventoryController {
           }
 
           final result = List<Map<String, dynamic>>.unmodifiable(
-            (response as List<dynamic>)
-                .map((row) => Map<String, dynamic>.from(row as Map)),
+            (response as List<dynamic>).map(
+              (row) => Map<String, dynamic>.from(row as Map),
+            ),
           );
           if (_productHistoryGeneration == generation &&
               activeLocationId == locationId) {
@@ -3233,41 +3289,55 @@ class InventoryController {
   /// Reads the exact stock mutation linked to an approved inventory request.
   /// A missing or inconsistent row is not converted into a projected balance.
   Future<({double onHand, double after, double change})?>
-      loadApprovedInventoryStock(InventoryApprovalRequest request) async {
+  loadApprovedInventoryStock(InventoryApprovalRequest request) async {
     final transactionId = request.transactionId;
     final locationId = activeLocationId;
     if (request.status != InventoryApprovalStatus.approved ||
-        request.isDiscount || transactionId == null || transactionId.isEmpty ||
-        locationId == null || locationId != request.locationId) {
+        request.isDiscount ||
+        transactionId == null ||
+        transactionId.isEmpty ||
+        locationId == null ||
+        locationId != request.locationId) {
       return null;
     }
     final row = await supabase
         .from('transaction_history')
-        .select('id, location_id, product_id, transaction_type, quantity_change, new_quantity')
+        .select(
+          'id, location_id, product_id, transaction_type, quantity_change, new_quantity',
+        )
         .eq('id', transactionId)
         .eq('location_id', locationId)
         .eq('product_id', request.productId)
         .maybeSingle();
     if (activeLocationId != locationId) return null;
-    if (row == null || row['id']?.toString() != transactionId ||
+    if (row == null ||
+        row['id']?.toString() != transactionId ||
         row['location_id']?.toString() != locationId ||
         row['product_id']?.toString() != request.productId ||
         row['transaction_type'] !=
-            (request.type == InventoryApprovalType.restock ? 'stock_in' : 'write_off')) {
+            (request.type == InventoryApprovalType.restock
+                ? 'stock_in'
+                : 'write_off')) {
       return null;
     }
     double? finiteNumber(Object? value) {
-      final number = value is num ? value.toDouble() : double.tryParse(value?.toString() ?? '');
+      final number = value is num
+          ? value.toDouble()
+          : double.tryParse(value?.toString() ?? '');
       return number != null && number.isFinite ? number : null;
     }
+
     final change = finiteNumber(row['quantity_change']);
     final after = finiteNumber(row['new_quantity']);
     if (change == null || after == null || after < 0) return null;
     final expectedChange = request.type == InventoryApprovalType.restock
-        ? request.quantity : -request.quantity;
+        ? request.quantity
+        : -request.quantity;
     final onHand = after - change;
-    if ((change - expectedChange).abs() > 0.000001 || onHand < 0 ||
-        !onHand.isFinite) return null;
+    if ((change - expectedChange).abs() > 0.000001 ||
+        onHand < 0 ||
+        !onHand.isFinite)
+      return null;
     return (onHand: onHand, after: after, change: change);
   }
 

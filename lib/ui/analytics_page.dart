@@ -7,9 +7,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../data/inventory.dart';
 import '../logic/history_pagination.dart';
 import '../logic/inventory_controller.dart';
+import '../logic/combined_report_rows.dart';
 import 'reports/inventory_report_generator.dart';
 import 'reports/sales_report_generator.dart';
 import 'widgets/app_styled_dropdown.dart';
+import 'widgets/chart_y_axis.dart';
 import 'widgets/analytics_export_menu.dart';
 import '../services/report_export_controller.dart';
 import '../services/report_pdf_build.dart';
@@ -535,48 +537,60 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     };
   }
 
-  Future<void> _exportSales(_AnalyticsReportRange range) async {
+  /// Exports the combined sales & inventory report for [range]. Downloading
+  /// it counts as both the sales and the inventory export for reminders.
+  Future<void> _exportReport(_AnalyticsReportRange range) async {
     final controller = widget.controller;
     final generatedBy = controller.currentUserName ?? 'Administrator';
+    final items = List<InventoryItem>.of(controller.allItems);
     final now = DateTime.now();
+    final logSales = _exportReminderAfterDownload('sales');
+    final logInventory = _exportReminderAfterDownload('inventory');
     final started = ReportExportController.instance.start(
-      reportName: 'Sales report',
+      reportName: _reportName,
       fileName:
-          'Sales_report_${range.period}_${range.fileTag}_${now.millisecondsSinceEpoch}.pdf',
-      afterDownload: _exportReminderAfterDownload('sales'),
+          'Sales_and_inventory_report_${range.period}_${range.fileTag}_${now.millisecondsSinceEpoch}.pdf',
+      afterDownload: logSales == null && logInventory == null
+          ? null
+          : () async {
+              await logSales?.call();
+              await logInventory?.call();
+            },
       build: (progress) async {
-        final orders = await controller.loadAnalyticsSalesExport(
-          start: range.start,
-          endExclusive: range.endExclusive,
-        );
-        progress(0.4);
-        final entries = orders
+        final loaded = await Future.wait<Object>([
+          controller.loadAnalyticsSalesExport(
+            start: range.start,
+            endExclusive: range.endExclusive,
+          ),
+          controller.loadAllTransactionHistory(),
+        ]);
+        progress(0.45);
+        final orders = (loaded[0] as List<CustomerOrder>)
             .where((order) => range.contains(order.createdAt))
-            .map(
-              (order) => SalesReportEntry(
-                orderNumber: order.id
-                    .substring(0, math.min(order.id.length, 8))
-                    .toUpperCase(),
-                date: order.createdAt,
-                cashier: order.createdByName ?? 'Unknown',
-                paymentMode: order.paymentMode ?? 'Unknown',
-                paymentReference: order.paymentReference,
-                subtotal: order.totalAmount + order.discountAmount,
-                discount: order.discountAmount,
-                total: order.totalAmount,
-              ),
-            )
             .toList();
-        if (entries.isEmpty) throw StateError('No sales in this period.');
+        final sales = _salesReportEntries(orders);
+        final rows = combinedReportRows(
+          orders,
+          _inventoryReportEntries(
+            loaded[1] as List<Map<String, dynamic>>,
+            items,
+            range,
+          ),
+          items,
+        );
+        if (rows.isEmpty) {
+          throw StateError('No sales or inventory items in this period.');
+        }
         progress(0.65);
-        final bytes = await buildSalesReportPdf(
-          SalesReportPdfRequest(
+        final bytes = await buildCombinedReportPdf(
+          CombinedReportPdfRequest(
             period: range.period,
             periodStart: range.start,
             periodEnd: range.displayEnd,
             generatedAt: now,
             generatedBy: generatedBy,
-            sales: entries,
+            sales: sales,
+            rows: rows,
             businessName: 'Inventory Plus',
           ),
         );
@@ -593,77 +607,69 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     }
   }
 
-  Future<void> _exportInventory(_AnalyticsReportRange range) async {
-    final controller = widget.controller;
-    final generatedBy = controller.currentUserName ?? 'Administrator';
-    final items = List<InventoryItem>.of(controller.allItems);
-    final now = DateTime.now();
-    final started = ReportExportController.instance.start(
-      reportName: 'Inventory report',
-      fileName:
-          'Inventory_report_${range.period}_${range.fileTag}_${now.millisecondsSinceEpoch}.pdf',
-      afterDownload: _exportReminderAfterDownload('inventory'),
-      build: (progress) async {
-        final transactions = await controller.loadAllTransactionHistory();
-        progress(0.35);
-        final start = range.start;
-        final end = range.endExclusive;
-        final net = <String, double>{};
-        final after = <String, double>{};
-        final received = <String, double>{};
-        final issued = <String, double>{};
-        for (final tx in transactions) {
-          final id = tx['product_id']?.toString();
-          final date = DateTime.tryParse(
-            tx['created_at']?.toString() ?? '',
-          )?.toLocal();
-          if (id == null || date == null) continue;
-          final change = (tx['quantity_change'] as num?)?.toDouble() ?? 0;
-          if (!date.isBefore(end)) {
-            after[id] = (after[id] ?? 0) + change;
-          } else if (!date.isBefore(start)) {
-            net[id] = (net[id] ?? 0) + change;
-            if (change > 0) received[id] = (received[id] ?? 0) + change;
-            if (change < 0) issued[id] = (issued[id] ?? 0) - change;
-          }
-        }
-        final entries = items.map((item) {
-          final ending = item.quantity - (after[item.id] ?? 0);
-          return InventoryReportEntry(
-            sku: item.sku,
-            name: item.name,
-            unit: item.unit,
-            beginningQty: ending - (net[item.id] ?? 0),
-            received: received[item.id] ?? 0,
-            issued: issued[item.id] ?? 0,
-            endingQty: ending,
-            unitCost: item.price,
-          );
-        }).toList();
-        if (entries.isEmpty) throw StateError('No inventory items found.');
-        progress(0.65);
-        final bytes = await buildInventoryReportPdf(
-          InventoryReportPdfRequest(
-            period: range.period,
-            periodStart: range.start,
-            periodEnd: range.displayEnd,
-            generatedAt: now,
-            generatedBy: generatedBy,
-            items: entries,
-            businessName: 'Inventory Plus',
-          ),
-        );
-        progress(0.95);
-        return bytes;
-      },
-    );
-    if (!started && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Finish or download the current report first.'),
+  static const String _reportName = 'Sales & inventory report';
+
+  /// One report row per order.
+  static List<SalesReportEntry> _salesReportEntries(
+    List<CustomerOrder> orders,
+  ) => orders
+      .map(
+        (order) => SalesReportEntry(
+          orderNumber: order.id
+              .substring(0, math.min(order.id.length, 8))
+              .toUpperCase(),
+          date: order.createdAt,
+          cashier: order.createdByName ?? 'Unknown',
+          paymentMode: order.paymentMode ?? 'Unknown',
+          paymentReference: order.paymentReference,
+          subtotal: order.totalAmount + order.discountAmount,
+          discount: order.discountAmount,
+          total: order.totalAmount,
         ),
-      );
+      )
+      .toList();
+
+  /// Beginning / received / issued / ending stock per item for [range],
+  /// worked back from today's quantity through the stock movements.
+  static List<InventoryReportEntry> _inventoryReportEntries(
+    List<Map<String, dynamic>> transactions,
+    List<InventoryItem> items,
+    _AnalyticsReportRange range,
+  ) {
+    final start = range.start;
+    final end = range.endExclusive;
+    final net = <String, double>{};
+    final after = <String, double>{};
+    final received = <String, double>{};
+    final issued = <String, double>{};
+    for (final tx in transactions) {
+      final id = tx['product_id']?.toString();
+      final date = DateTime.tryParse(
+        tx['created_at']?.toString() ?? '',
+      )?.toLocal();
+      if (id == null || date == null) continue;
+      final change = (tx['quantity_change'] as num?)?.toDouble() ?? 0;
+      if (!date.isBefore(end)) {
+        after[id] = (after[id] ?? 0) + change;
+      } else if (!date.isBefore(start)) {
+        net[id] = (net[id] ?? 0) + change;
+        if (change > 0) received[id] = (received[id] ?? 0) + change;
+        if (change < 0) issued[id] = (issued[id] ?? 0) - change;
+      }
     }
+    return items.map((item) {
+      final ending = item.quantity - (after[item.id] ?? 0);
+      return InventoryReportEntry(
+        sku: item.sku,
+        name: item.name,
+        unit: item.unit,
+        beginningQty: ending - (net[item.id] ?? 0),
+        received: received[item.id] ?? 0,
+        issued: issued[item.id] ?? 0,
+        endingQty: ending,
+        unitCost: item.price,
+      );
+    }).toList();
   }
 
   @override
@@ -809,9 +815,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             AnalyticsExportMenu(
               periodLabel: _periodLabel,
               export: ReportExportController.instance,
-              onSales: () => unawaited(_exportSales(_selectedReportRange)),
-              onInventory: () =>
-                  unawaited(_exportInventory(_selectedReportRange)),
+              reportName: _reportName,
+              onReport: () => unawaited(_exportReport(_selectedReportRange)),
             ),
           ],
         );
@@ -1068,7 +1073,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                   const Expanded(
                     child: Text(
                       'Sales by category',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   Text(
@@ -1097,7 +1105,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                       ),
                       Text(
                         '${total > 0 ? (entry.value / total * 100).toStringAsFixed(1) : '0.0'}%',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ],
                   ),
@@ -1192,7 +1203,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                   const Expanded(
                     child: Text(
                       'Sales performance',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   Text(
@@ -1208,13 +1222,16 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                     child: AppStyledDropdown<String>(
                       value: _chartMeasure,
                       items: const ['Revenue', 'Units sold']
-                          .map((value) => DropdownMenuItem(
-                            value: value,
-                            child: Text(value),
-                          ))
+                          .map(
+                            (value) => DropdownMenuItem(
+                              value: value,
+                              child: Text(value),
+                            ),
+                          )
                           .toList(),
                       onChanged: (value) {
-                        if (value != null) setState(() => _chartMeasure = value);
+                        if (value != null)
+                          setState(() => _chartMeasure = value);
                       },
                     ),
                   ),
@@ -1222,15 +1239,20 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                   Expanded(
                     child: _period == 'Today'
                         ? const Center(
-                            child: Text('Hourly', style: TextStyle(color: _muted)),
+                            child: Text(
+                              'Hourly',
+                              style: TextStyle(color: _muted),
+                            ),
                           )
                         : AppStyledDropdown<String>(
                             value: _chartGrouping,
                             items: const ['Daily', 'Weekly', 'Monthly']
-                                .map((value) => DropdownMenuItem(
-                                  value: value,
-                                  child: Text(value),
-                                ))
+                                .map(
+                                  (value) => DropdownMenuItem(
+                                    value: value,
+                                    child: Text(value),
+                                  ),
+                                )
                                 .toList(),
                             onChanged: (value) {
                               if (value != null) {
@@ -1256,7 +1278,10 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                   ),
                 )
               else
-                _AnalyticsTrendChart(buckets: buckets, showRevenue: showRevenue),
+                _AnalyticsTrendChart(
+                  buckets: buckets,
+                  showRevenue: showRevenue,
+                ),
             ],
           ),
         ),
@@ -1392,10 +1417,14 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                 ),
                 child: Row(
                   children: [
-                    for (final ranking in const ['Top sellers', 'Bottom sellers'])
+                    for (final ranking in const [
+                      'Top sellers',
+                      'Bottom sellers',
+                    ])
                       Expanded(
                         child: InkWell(
-                          onTap: () => setState(() => _productRanking = ranking),
+                          onTap: () =>
+                              setState(() => _productRanking = ranking),
                           borderRadius: BorderRadius.circular(7),
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 9),
@@ -1409,7 +1438,9 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                               ranking,
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                color: _productRanking == ranking ? _ink : _muted,
+                                color: _productRanking == ranking
+                                    ? _ink
+                                    : _muted,
                                 fontSize: 12,
                                 fontWeight: _productRanking == ranking
                                     ? FontWeight.w700
@@ -1575,6 +1606,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         ? 140.0 + 42.0 * math.max(0, categoryCount - 2)
         : 140.0;
     final barSpace = math.max(0.0, chartHeight - 31.0);
+    const barTopInset = 8.0;
+    final scale = ChartAxisScale.forMax(maxValue);
     return _card(
       Padding(
         padding: const EdgeInsets.all(24),
@@ -1594,42 +1627,86 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             SizedBox(
               height: chartHeight,
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < 7; i++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 2),
-                        child: Tooltip(
-                          message: '${labels[i]}: ${_money(averages[i])}',
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              // Zero averages must not create fake 2 px bars.
-                              if (averages[i] > 0 && maxValue > 0)
-                                Container(
-                                  height: barSpace * averages[i] / maxValue,
-                                  decoration: BoxDecoration(
-                                    color: _orange.withValues(alpha: 0.8),
-                                    borderRadius: const BorderRadius.vertical(
-                                      top: Radius.circular(5),
-                                    ),
+                  ChartYAxis(
+                    key: const ValueKey('weekday-y-axis'),
+                    scale: scale,
+                    plotHeight: barSpace,
+                    topInset: barTopInset,
+                    height: chartHeight,
+                    label: chartAxisMoney,
+                  ),
+                  Expanded(
+                    child: CustomPaint(
+                      painter: ChartGridPainter(
+                        scale: scale,
+                        plotHeight: barSpace,
+                        topInset: barTopInset,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var i = 0; i < 7; i++)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                ),
+                                child: Tooltip(
+                                  message:
+                                      '${labels[i]}: ${_money(averages[i])}',
+                                  child: Column(
+                                    children: [
+                                      // The bar area is exactly [barSpace] tall so a
+                                      // bar's base sits on the axis's 0 line.
+                                      SizedBox(
+                                        height: barSpace,
+                                        child: Align(
+                                          alignment: Alignment.bottomCenter,
+                                          // Zero averages must not create fake bars.
+                                          child: averages[i] > 0 && maxValue > 0
+                                              ? Container(
+                                                  key: ValueKey(
+                                                    'weekday-bar-$i',
+                                                  ),
+                                                  height:
+                                                      (barSpace - barTopInset) *
+                                                      averages[i] /
+                                                      scale.max,
+                                                  decoration: BoxDecoration(
+                                                    color: _orange.withValues(
+                                                      alpha: 0.8,
+                                                    ),
+                                                    borderRadius:
+                                                        const BorderRadius.vertical(
+                                                          top: Radius.circular(
+                                                            5,
+                                                          ),
+                                                        ),
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        labels[i],
+                                        maxLines: 1,
+                                        style: const TextStyle(
+                                          color: _muted,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              const SizedBox(height: 8),
-                              Text(
-                                labels[i],
-                                maxLines: 1,
-                                style: const TextStyle(
-                                  color: _muted,
-                                  fontSize: 11,
-                                ),
                               ),
-                            ],
-                          ),
-                        ),
+                            ),
+                        ],
                       ),
                     ),
+                  ),
                 ],
               ),
             ),
@@ -1966,6 +2043,9 @@ class _AnalyticsTrendChart extends StatefulWidget {
 }
 
 class _AnalyticsTrendChartState extends State<_AnalyticsTrendChart> {
+  static const double _plotHeight = 182;
+  static const double _topInset = 10;
+  static const double _axisWidth = 48;
   int? _selected;
 
   void _updateSelection(double dx, double width) {
@@ -1985,119 +2065,143 @@ class _AnalyticsTrendChartState extends State<_AnalyticsTrendChart> {
     final selected = _selected == null
         ? null
         : _selected!.clamp(0, widget.buckets.length - 1);
+    final scale = ChartAxisScale.forMax(
+      values.isEmpty ? 0 : values.reduce(math.max),
+      wholeNumbers: !widget.showRevenue,
+    );
     return Column(
       children: [
         SizedBox(
-          height: 182,
+          height: _plotHeight,
           width: double.infinity,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              return MouseRegion(
-                onHover: (event) => _updateSelection(
-                  event.localPosition.dx,
-                  constraints.maxWidth,
-                ),
-                onExit: (_) => setState(() => _selected = null),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: (event) => _updateSelection(
-                    event.localPosition.dx,
-                    constraints.maxWidth,
-                  ),
-                  onHorizontalDragUpdate: (event) => _updateSelection(
-                    event.localPosition.dx,
-                    constraints.maxWidth,
-                  ),
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        child: CustomPaint(
-                          painter: _AnalyticsTrendPainter(
-                            values: values,
-                            selected: selected,
-                          ),
-                        ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ChartYAxis(
+                key: const ValueKey('analytics-trend-y-axis'),
+                scale: scale,
+                plotHeight: _plotHeight,
+                topInset: _topInset,
+                width: _axisWidth,
+                label: widget.showRevenue ? chartAxisMoney : chartAxisNumber,
+              ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    return MouseRegion(
+                      onHover: (event) => _updateSelection(
+                        event.localPosition.dx,
+                        constraints.maxWidth,
                       ),
-                      if (selected != null)
-                        Positioned(
-                          left: 8,
-                          top: 8,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: math.max(
-                                0.0,
-                                constraints.maxWidth - 16,
+                      onExit: (_) => setState(() => _selected = null),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (event) => _updateSelection(
+                          event.localPosition.dx,
+                          constraints.maxWidth,
+                        ),
+                        onHorizontalDragUpdate: (event) => _updateSelection(
+                          event.localPosition.dx,
+                          constraints.maxWidth,
+                        ),
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: _AnalyticsTrendPainter(
+                                  values: values,
+                                  selected: selected,
+                                  scale: scale,
+                                  topInset: _topInset,
+                                ),
                               ),
                             ),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: _AnalyticsPageState._line,
-                                ),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                child: Text(
-                                  '${widget.buckets[selected].label}: '
-                                  '${widget.showRevenue ? _AnalyticsPageState._money(values[selected]) : _AnalyticsPageState._number(values[selected])}',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: _AnalyticsPageState._ink,
-                                    fontSize: 12,
+                            if (selected != null)
+                              Positioned(
+                                left: 8,
+                                top: 8,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: math.max(
+                                      0.0,
+                                      constraints.maxWidth - 16,
+                                    ),
+                                  ),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: _AnalyticsPageState._line,
+                                      ),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                      child: Text(
+                                        '${widget.buckets[selected].label}: '
+                                        '${widget.showRevenue ? _AnalyticsPageState._money(values[selected]) : _AnalyticsPageState._number(values[selected])}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: _AnalyticsPageState._ink,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
+                          ],
                         ),
-                    ],
-                  ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 7),
-        LayoutBuilder(
-          builder: (context, limits) {
-            final lastIndex = widget.buckets.length - 1;
-            final indexes = limits.maxWidth < 460
-                ? <int>{0, lastIndex ~/ 2, lastIndex}
-                : <int>{
-                    0,
-                    lastIndex ~/ 4,
-                    lastIndex ~/ 2,
-                    3 * lastIndex ~/ 4,
-                    lastIndex,
-                  };
-            return Row(
-              children: [
-                for (final i in indexes)
-                  Expanded(
-                    child: Text(
-                      widget.buckets[i].label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: i == 0
-                          ? TextAlign.left
-                          : i == lastIndex
-                          ? TextAlign.right
-                          : TextAlign.center,
-                      style: const TextStyle(
-                        color: _AnalyticsPageState._muted,
-                        fontSize: 11,
+        Padding(
+          padding: const EdgeInsets.only(left: _axisWidth),
+          child: LayoutBuilder(
+            builder: (context, limits) {
+              final lastIndex = widget.buckets.length - 1;
+              final indexes = limits.maxWidth < 460
+                  ? <int>{0, lastIndex ~/ 2, lastIndex}
+                  : <int>{
+                      0,
+                      lastIndex ~/ 4,
+                      lastIndex ~/ 2,
+                      3 * lastIndex ~/ 4,
+                      lastIndex,
+                    };
+              return Row(
+                children: [
+                  for (final i in indexes)
+                    Expanded(
+                      child: Text(
+                        widget.buckets[i].label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: i == 0
+                            ? TextAlign.left
+                            : i == lastIndex
+                            ? TextAlign.right
+                            : TextAlign.center,
+                        style: const TextStyle(
+                          color: _AnalyticsPageState._muted,
+                          fontSize: 11,
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
       ],
     );
@@ -2105,21 +2209,28 @@ class _AnalyticsTrendChartState extends State<_AnalyticsTrendChart> {
 }
 
 class _AnalyticsTrendPainter extends CustomPainter {
-  const _AnalyticsTrendPainter({required this.values, required this.selected});
+  const _AnalyticsTrendPainter({
+    required this.values,
+    required this.selected,
+    required this.scale,
+    required this.topInset,
+  });
   final List<double> values;
   final int? selected;
+  final ChartAxisScale scale;
+  final double topInset;
 
   @override
   void paint(Canvas canvas, Size size) {
     final background = Paint()..color = const Color(0xFFFBF1EC);
     canvas.drawRect(Offset.zero & size, background);
+    scale.paintGrid(canvas, size, topInset: topInset);
     if (values.isEmpty) return;
-    final maxValue = values.reduce(math.max);
-    final yMax = maxValue <= 0 ? 1.0 : maxValue;
     double xFor(int i) => values.length == 1
         ? size.width / 2
         : size.width * i / (values.length - 1);
-    double yFor(double v) => size.height * (0.86 - 0.72 * v / yMax);
+    // Plot against the axis scale so the line meets the Y-axis labels.
+    double yFor(double v) => scale.yFor(v, size.height, topInset: topInset);
 
     final outline = Path()..moveTo(xFor(0), yFor(values.first));
     final fillArea = Path()
@@ -2164,5 +2275,8 @@ class _AnalyticsTrendPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AnalyticsTrendPainter old) =>
-      old.values != values || old.selected != selected;
+      old.values != values ||
+      old.selected != selected ||
+      old.scale.max != scale.max ||
+      old.topInset != topInset;
 }

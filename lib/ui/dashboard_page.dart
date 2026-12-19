@@ -7,6 +7,7 @@ import '../logic/inventory_approval.dart';
 import '../logic/inventory_controller.dart';
 import '../services/app_logger.dart';
 import '../services/staff_presence_service.dart';
+import '../services/store_access_service.dart' show StoreAccessSettings;
 import 'widgets/operations_overview.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -21,6 +22,7 @@ class DashboardPage extends StatefulWidget {
     required this.onOpenStaff,
     required this.isActive,
     this.staffPresence,
+    this.storeHoursSettings,
   });
 
   final InventoryController controller;
@@ -32,6 +34,9 @@ class DashboardPage extends StatefulWidget {
   final VoidCallback onOpenStaff;
   final StaffPresenceService? staffPresence;
   final bool isActive;
+
+  /// Store hours from System Settings; the hourly sales chart spans them.
+  final StoreAccessSettings? storeHoursSettings;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -101,7 +106,9 @@ class _DashboardPageState extends State<DashboardPage> {
     try {
       final page = await controller.activateApprovalPage(
         status: InventoryApprovalStatus.pending,
-        pageSize: 3,
+        // The Overview's Approvals list scrolls, so load every pending
+        // request the server returns in one page (it caps page size at 100).
+        pageSize: 100,
         force: true,
       );
       if (mounted &&
@@ -140,5 +147,6 @@ class _DashboardPageState extends State<DashboardPage> {
     onStaff: widget.onOpenStaff,
     onPayments: widget.onViewTransactions,
     stockStatusFor: widget.controller.stockStatusFor,
+    storeHoursSettings: widget.storeHoursSettings,
   );
 }

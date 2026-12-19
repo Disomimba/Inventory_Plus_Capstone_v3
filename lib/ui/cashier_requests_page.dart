@@ -15,6 +15,8 @@ import 'widgets/app_styled_dropdown.dart';
 import 'widgets/app_toast.dart';
 import 'widgets/approval_proof_picker.dart';
 import 'widgets/loading_proof_camera_page.dart';
+import 'widgets/pending_stock_request_notice.dart'
+    show lookUpPendingStockRequest;
 
 const _bg = Color(0xFFF7F6F4);
 const _ink = Color(0xFF1B1A18);
@@ -723,6 +725,8 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
   String? _quantityError;
   String? _photoError;
   String? _notesError;
+  PendingStockRequest? _pendingRequest;
+  int _pendingRequestCheck = 0;
 
   bool get _notesRequired => _reason.trim().toLowerCase() == 'other';
 
@@ -731,6 +735,31 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
     _qty.dispose();
     _notes.dispose();
     super.dispose();
+  }
+
+  /// Looks up whether the selected item already has a pending request of the
+  /// selected type, so the form can say so before a photo is taken.
+  Future<PendingStockRequest?> _refreshPendingRequest() async {
+    final check = ++_pendingRequestCheck;
+    final productId = _productId;
+    final type = _type;
+    if (productId == null) {
+      if (_pendingRequest != null) setState(() => _pendingRequest = null);
+      return null;
+    }
+    // Clear the old notice while the new type/item is checked.
+    if (_pendingRequest != null && _pendingRequest!.type != type) {
+      setState(() => _pendingRequest = null);
+    }
+    final pending = await lookUpPendingStockRequest(
+      widget.controller,
+      productId,
+      type,
+    );
+    if (mounted && check == _pendingRequestCheck) {
+      setState(() => _pendingRequest = pending);
+    }
+    return pending;
   }
 
   void _selectType(InventoryApprovalType type) {
@@ -747,6 +776,7 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
           ? 'Notes are required when the reason is Other.'
           : null;
     });
+    unawaited(_refreshPendingRequest());
   }
 
   String? _mimeType(XFile file) {
@@ -876,7 +906,9 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
       }
       if (file == null) return;
       // camera_web returns a blob URL without a .jpg file name.
-      final mime = source == ImageSource.camera ? 'image/jpeg' : _mimeType(file);
+      final mime = source == ImageSource.camera
+          ? 'image/jpeg'
+          : _mimeType(file);
       final fileName = source == ImageSource.camera
           ? 'request_photo_${DateTime.now().millisecondsSinceEpoch}.jpg'
           : file.name;
@@ -932,12 +964,14 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
         if (kIsWeb && source == ImageSource.gallery) {
           // Keep the dialog route stable while the browser's file chooser is
           // open. Closing it first can cancel the chooser in private windows.
-          unawaited(_selectPhoto(source).whenComplete(() {
-            if (dialogContext.mounted &&
-                ModalRoute.of(dialogContext)?.isCurrent == true) {
-              Navigator.pop(dialogContext);
-            }
-          }));
+          unawaited(
+            _selectPhoto(source).whenComplete(() {
+              if (dialogContext.mounted &&
+                  ModalRoute.of(dialogContext)?.isCurrent == true) {
+                Navigator.pop(dialogContext);
+              }
+            }),
+          );
         } else {
           Navigator.pop(dialogContext, source);
         }
@@ -1002,6 +1036,7 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
               _productId = item.id;
               _productError = null;
             });
+            unawaited(_refreshPendingRequest());
           },
         ),
       ),
@@ -1049,6 +1084,15 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
       return;
     }
     setState(() => _submitting = true);
+    // Re-check right before uploading the photo: someone may have filed the
+    // same request for this item while the form was open.
+    final pending = await _refreshPendingRequest();
+    if (!mounted) return;
+    if (pending != null) {
+      setState(() => _submitting = false);
+      AppToast.error(context, pending.message);
+      return;
+    }
     var requestStage = 'supporting photo upload';
     try {
       final operationId = widget.controller.newOperationId(
@@ -1213,12 +1257,17 @@ class _NewRequestPanelState extends State<_NewRequestPanel> {
                           .toList(),
                       onChanged: _submitting
                           ? null
-                          : (value) => setState(() {
-                              _productId = value;
-                              _productError = null;
-                            }),
+                          : (value) {
+                              setState(() {
+                                _productId = value;
+                                _productError = null;
+                              });
+                              unawaited(_refreshPendingRequest());
+                            },
                     ),
                     _error(_productError),
+                    if (_pendingRequest?.type == _type)
+                      _error(_pendingRequest?.message),
                     if (selected != null) ...[
                       const SizedBox(height: 5),
                       Text(

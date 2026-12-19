@@ -9,14 +9,18 @@ class AnalyticsExportMenu extends StatefulWidget {
     super.key,
     required this.periodLabel,
     required this.export,
-    required this.onSales,
-    required this.onInventory,
+    required this.onReport,
+    this.reportName = 'Sales & inventory report',
   });
 
   final String periodLabel;
   final ReportExportController export;
-  final VoidCallback onSales;
-  final VoidCallback onInventory;
+
+  /// Starts the combined sales & inventory report export.
+  final VoidCallback onReport;
+
+  /// The report's name; also the [ReportExportController.reportName] it uses.
+  final String reportName;
 
   @override
   State<AnalyticsExportMenu> createState() => _AnalyticsExportMenuState();
@@ -152,17 +156,11 @@ class _AnalyticsExportMenuState extends State<AnalyticsExportMenu> {
           ),
           const Divider(height: 1, color: _line),
           _option(
-            title: 'Sales report',
-            icon: LucideIcons.chartNoAxesCombined,
-            status: busy ? _statusFor('Sales report') : null,
-            onTap: busy ? null : () => _choose(widget.onSales),
-          ),
-          const Divider(height: 1, indent: 16, endIndent: 16, color: _line),
-          _option(
-            title: 'Inventory report',
-            icon: LucideIcons.package,
-            status: busy ? _statusFor('Inventory report') : null,
-            onTap: busy ? null : () => _choose(widget.onInventory),
+            title: widget.reportName,
+            subtitle: 'Sales and stock in one PDF',
+            icon: LucideIcons.fileChartColumn,
+            status: busy ? _statusFor(widget.reportName) : null,
+            onTap: busy ? null : () => _choose(widget.onReport),
           ),
           if (notice != null) ...[
             const Divider(height: 1, color: _line),
@@ -192,6 +190,7 @@ class _AnalyticsExportMenuState extends State<AnalyticsExportMenu> {
 
   Widget _option({
     required String title,
+    required String subtitle,
     required IconData icon,
     required String? status,
     required VoidCallback? onTap,
@@ -217,7 +216,7 @@ class _AnalyticsExportMenuState extends State<AnalyticsExportMenu> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  widget.periodLabel,
+                  '$subtitle · ${widget.periodLabel}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: _muted, fontSize: 11),

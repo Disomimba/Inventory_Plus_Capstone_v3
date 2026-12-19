@@ -20,6 +20,7 @@ declare
   v_product record;
   v_upload private.approval_evidence_uploads;
   v_request public.approval_requests;
+  v_existing public.approval_requests;
   v_operation_id text := nullif(trim(coalesce(p_operation_id, '')), '');
   v_type text := lower(trim(coalesce(p_request_type, '')));
   v_reason text := nullif(trim(coalesce(p_reason, '')), '');
@@ -103,6 +104,27 @@ begin
   end if;
   if v_type = 'write_off' and p_quantity > v_product.product_quantity then
     raise exception 'Cannot request more than the current stock';
+  end if;
+  -- One pending request of each kind (restock / write-off) per item: when a
+  -- second staff member asks for the same thing, tell them who already did
+  -- instead of creating a duplicate.
+  perform pg_advisory_xact_lock(hashtextextended(
+    'inventory-stock-request-pending:' || v_profile.location_id::text
+      || ':' || v_product.id::text || ':' || v_type,
+    0
+  ));
+  select request.* into v_existing
+  from public.approval_requests request
+  where request.location_id = v_profile.location_id
+    and request.product_id = v_product.id
+    and request.request_type = v_type
+    and request.status = 'pending'
+  order by request.requested_at
+  limit 1;
+  if found then
+    raise exception using
+      message = 'stock_request_already_pending',
+      detail = private.pending_stock_request_json_v1(v_existing)::text;
   end if;
 
   insert into public.approval_requests (

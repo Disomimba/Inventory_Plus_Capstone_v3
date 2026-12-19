@@ -10,6 +10,7 @@ import '../../services/app_logger.dart';
 import 'app_dialog.dart';
 import 'app_toast.dart';
 import 'approval_proof_picker.dart';
+import 'pending_stock_request_notice.dart';
 
 const String _fontFam = 'Hellix';
 
@@ -71,6 +72,17 @@ Future<void> showWriteOffRequestDialog({
   required InventoryItem item,
 }) async {
   final currentItem = controller.findAnyItemById(item.id) ?? item;
+  // Only one pending write-off per item: if someone already reported this
+  // item, say so instead of opening the form.
+  if (await showPendingStockRequestNoticeIfAny(
+    context,
+    controller: controller,
+    item: currentItem,
+    type: InventoryApprovalType.writeOff,
+  )) {
+    return;
+  }
+  if (!context.mounted) return;
   final qtyCtrl = TextEditingController();
   final noteCtrl = TextEditingController();
   final unit = currentItem.unit;

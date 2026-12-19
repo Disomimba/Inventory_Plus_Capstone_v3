@@ -232,6 +232,107 @@ class InventoryApprovalRequest {
   }
 }
 
+/// A restock or write-off for an item that is already waiting for Admin
+/// review. Only one pending request of each kind is allowed per item, so a
+/// second one is refused with [message].
+class PendingStockRequest {
+  const PendingStockRequest({
+    required this.type,
+    required this.requestedByName,
+    required this.requestedByRole,
+    required this.requestedAt,
+    required this.quantity,
+    required this.unit,
+    this.productName,
+    this.reason,
+  });
+
+  final InventoryApprovalType type;
+  final String requestedByName;
+  final String requestedByRole;
+  final DateTime? requestedAt;
+  final double quantity;
+  final String unit;
+  final String? productName;
+  final String? reason;
+
+  /// [fallbackType] is used when the JSON has no recognised `request_type`.
+  factory PendingStockRequest.fromJson(
+    Map<String, dynamic> json, {
+    InventoryApprovalType fallbackType = InventoryApprovalType.writeOff,
+  }) => PendingStockRequest(
+    type: switch (json['request_type']?.toString()) {
+      'restock' => InventoryApprovalType.restock,
+      'write_off' => InventoryApprovalType.writeOff,
+      _ => fallbackType,
+    },
+    requestedByName: (json['requested_by_name'] ?? '').toString().trim(),
+    requestedByRole: (json['requested_by_role'] ?? '').toString().trim(),
+    requestedAt: DateTime.tryParse(
+      (json['requested_at'] ?? '').toString(),
+    )?.toLocal(),
+    quantity: (json['quantity'] as num?)?.toDouble() ?? 0,
+    unit: (json['unit'] ?? '').toString(),
+    productName: json['product_name']?.toString(),
+    reason: json['reason']?.toString(),
+  );
+
+  String get _who {
+    final name = requestedByName.isEmpty
+        ? 'another staff member'
+        : requestedByName;
+    final role = switch (requestedByRole.toLowerCase()) {
+      'cashier' => 'Cashier',
+      'helper' || 'order_helper' => 'Helper',
+      'bodegero' => 'Bodegero',
+      'staff' => 'Staff',
+      _ => '',
+    };
+    return role.isEmpty || requestedByName.isEmpty ? name : '$name ($role)';
+  }
+
+  String get _when {
+    final at = requestedAt;
+    if (at == null) return '';
+    final hour = at.hour % 12 == 0 ? 12 : at.hour % 12;
+    final minute = at.minute.toString().padLeft(2, '0');
+    final period = at.hour < 12 ? 'AM' : 'PM';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return ' on ${months[at.month - 1]} ${at.day}, $hour:$minute $period';
+  }
+
+  /// Short heading for the notice dialog.
+  String get title => type == InventoryApprovalType.restock
+      ? 'Restock already requested'
+      : 'Already reported';
+
+  String get message {
+    final qty = quantity == quantity.roundToDouble()
+        ? quantity.toInt().toString()
+        : quantity.toStringAsFixed(2);
+    final amount = quantity > 0
+        ? ' ($qty ${unit.trim()})'.replaceAll(' )', ')')
+        : '';
+    final what = type == InventoryApprovalType.restock
+        ? 'Restock already requested'
+        : 'Already reported as write-off';
+    return '$what by $_who$_when$amount. It is waiting for Admin review.';
+  }
+}
+
 class InventoryApprovalPageKey {
   const InventoryApprovalPageKey({
     required this.accountId,

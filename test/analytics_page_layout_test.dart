@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inventory_plus/data/inventory.dart';
 import 'package:inventory_plus/logic/inventory_controller.dart';
 import 'package:inventory_plus/ui/analytics_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _AnalyticsLayoutController extends InventoryController {
   final _sold = InventoryItem(
@@ -57,7 +59,9 @@ class _AnalyticsLayoutController extends InventoryController {
     CustomerOrder(
       id: 'order',
       status: 'completed',
-      createdAt: DateTime.now(),
+      // Early on the 1st: inside the default "This month" period, which ends
+      // at the moment the page loads.
+      createdAt: DateTime(DateTime.now().year, DateTime.now().month, 1, 0, 1),
       totalAmount: 100,
       items: [
         CustomerOrderItem(
@@ -71,6 +75,14 @@ class _AnalyticsLayoutController extends InventoryController {
 }
 
 void main() {
+  setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
+    await Supabase.initialize(
+      url: 'https://example.supabase.co',
+      publishableKey: 'test-publishable-key',
+    );
+  });
+
   testWidgets('populated analytics cards render at desktop width', (
     tester,
   ) async {
@@ -106,6 +118,29 @@ void main() {
     expect(
       cardHeight('Sales by category'),
       closeTo(cardHeight('Sales by day of week'), 0.1),
+    );
+
+    // Both charts have a Y axis whose ₱0 line is the bars' / line's base.
+    final weekdayAxis = find.byKey(const ValueKey('weekday-y-axis'));
+    expect(weekdayAxis, findsOneWidget);
+    final weekdayZero = find.descendant(
+      of: weekdayAxis,
+      matching: find.byKey(const ValueKey('y-axis-label-0.0')),
+    );
+    expect(weekdayZero, findsOneWidget);
+    final weekdayBar = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith('weekday-bar-'),
+    );
+    expect(weekdayBar, findsOneWidget);
+    expect(
+      tester.getBottomLeft(weekdayBar).dy,
+      closeTo(tester.getTopLeft(weekdayZero).dy + 7, 0.5),
+    );
+    expect(
+      find.byKey(const ValueKey('analytics-trend-y-axis'), skipOffstage: false),
+      findsOneWidget,
     );
 
     await tester.scrollUntilVisible(find.text('Dead stock watch'), 400);

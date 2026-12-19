@@ -62,16 +62,6 @@ class SalesReportGenerator {
   }) async {
     final doc = pw.Document(theme: await ReportFonts.theme());
 
-    final double grossSales = sales.fold(0.0, (s, e) => s + e.subtotal);
-    final double totalDiscounts = sales.fold(0.0, (s, e) => s + e.discount);
-    final double netRevenue = sales.fold(0.0, (s, e) => s + e.total);
-
-    final Map<String, double> paymentBreakdown = {};
-    for (final e in sales) {
-      paymentBreakdown[e.paymentMode] =
-          (paymentBreakdown[e.paymentMode] ?? 0) + e.total;
-    }
-
     final reportRef =
         'SR-${generatedAt.year}${_two(generatedAt.month)}'
         '${_two(generatedAt.day)}-${_two(generatedAt.hour)}'
@@ -91,31 +81,76 @@ class SalesReportGenerator {
           reportRef: reportRef,
           generatedAt: generatedAt,
         ),
-        footer: (context) => _footer(
+        footer: (context) => footer(
           context: context,
           generatedBy: generatedBy,
           generatedAt: generatedAt,
         ),
         build: (context) => [
-          _summaryBox(
-            orderCount: sales.length,
-            grossSales: grossSales,
-            totalDiscounts: totalDiscounts,
-            netRevenue: netRevenue,
-            paymentBreakdown: paymentBreakdown,
-          ),
-          pw.SizedBox(height: 16),
-          _table(context, sales),
-          pw.SizedBox(height: 4),
-          _totalsRow(grossSales, totalDiscounts, netRevenue),
+          ...section(context, sales),
           pw.SizedBox(height: 32),
-          _signatureBlock(),
+          signatureBlock(),
         ],
       ),
     );
 
     return doc.save();
   }
+
+  /// Net revenue of [sales] (what customers paid after discounts).
+  static double netRevenue(List<SalesReportEntry> sales) =>
+      sales.fold(0.0, (s, e) => s + e.total);
+
+  /// The sales body — summary box, order table and totals — shared by this
+  /// report and the combined sales & inventory report. With no sales it says
+  /// so instead of drawing an empty table.
+  static List<pw.Widget> section(
+    pw.Context context,
+    List<SalesReportEntry> sales,
+  ) {
+    final double grossSales = sales.fold(0.0, (s, e) => s + e.subtotal);
+    final double totalDiscounts = sales.fold(0.0, (s, e) => s + e.discount);
+    final double net = netRevenue(sales);
+    final Map<String, double> paymentBreakdown = {};
+    for (final e in sales) {
+      paymentBreakdown[e.paymentMode] =
+          (paymentBreakdown[e.paymentMode] ?? 0) + e.total;
+    }
+    return [
+      _summaryBox(
+        orderCount: sales.length,
+        grossSales: grossSales,
+        totalDiscounts: totalDiscounts,
+        netRevenue: net,
+        paymentBreakdown: paymentBreakdown,
+      ),
+      pw.SizedBox(height: 16),
+      if (sales.isEmpty)
+        pw.Text(
+          'No completed sales in this period.',
+          style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
+        )
+      else ...[
+        _table(context, sales),
+        pw.SizedBox(height: 4),
+        _totalsRow(grossSales, totalDiscounts, net),
+      ],
+    ];
+  }
+
+  /// The order table and its totals line, without the summary box.
+  static List<pw.Widget> orderTable(
+    pw.Context context,
+    List<SalesReportEntry> sales,
+  ) => [
+    _table(context, sales),
+    pw.SizedBox(height: 4),
+    _totalsRow(
+      sales.fold(0.0, (s, e) => s + e.subtotal),
+      sales.fold(0.0, (s, e) => s + e.discount),
+      netRevenue(sales),
+    ),
+  ];
 
   // ─── Header / Footer ────────────────────────────────────────────────────
 
@@ -213,7 +248,8 @@ class SalesReportGenerator {
     );
   }
 
-  static pw.Widget _footer({
+  /// Page footer: who generated the report and the page number.
+  static pw.Widget footer({
     required pw.Context context,
     required String generatedBy,
     required DateTime generatedAt,
@@ -423,7 +459,8 @@ class SalesReportGenerator {
 
   // ─── Signature block ────────────────────────────────────────────────────
 
-  static pw.Widget _signatureBlock() {
+  /// Prepared / Reviewed / Approved signature lines.
+  static pw.Widget signatureBlock() {
     pw.Widget line(String label) {
       return pw.Expanded(
         child: pw.Column(
@@ -460,6 +497,8 @@ class SalesReportGenerator {
   // used by the `pdf` package don't include the peso sign, so ₱ renders as
   // a blank box. This matches the convention already used by the existing
   // inventory report in this app.
+  static String currency(double value) => _currency(value);
+
   static String _currency(double value) {
     final reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
     final withCommas = value

@@ -10,6 +10,9 @@ import '../../logic/staff_availability.dart';
 import '../../services/staff_presence_service.dart';
 import '../order_assignee_label.dart';
 import '../../logic/order_assignment_status.dart';
+import '../../logic/hourly_sales_range.dart';
+import '../../services/store_access_service.dart' show StoreAccessSettings;
+import 'chart_y_axis.dart';
 import 'order_details_drawer.dart';
 
 /// The admin landing page. All figures come from the current store snapshots.
@@ -30,6 +33,7 @@ class OperationsOverview extends StatefulWidget {
     this.orderUpdates,
     this.loadLoadingProof,
     this.stockStatusFor,
+    this.storeHoursSettings,
   });
 
   final String name;
@@ -50,6 +54,10 @@ class OperationsOverview extends StatefulWidget {
   /// Admin Low/Critical rule (same as the Inventory page). When null the
   /// overview falls back to the legacy "10 or fewer" warning.
   final StockStatus Function(InventoryItem item)? stockStatusFor;
+
+  /// Store hours from System Settings. The hourly sales chart spans today's
+  /// opening to closing hours; without them it shows the whole day.
+  final StoreAccessSettings? storeHoursSettings;
 
   static const orange = Color(0xFFC83D08);
   static const ink = Color(0xFF171717);
@@ -257,7 +265,12 @@ class _OperationsOverviewState extends State<OperationsOverview> {
         ),
       ],
     );
-    final chart = _HourlySalesBars(orders: todayOrders);
+    final chart = _HourlySalesBars(
+      orders: todayOrders,
+      storeHours: storeChartHours(
+        widget.storeHoursSettings?.hoursForWeekday(DateTime.now().weekday),
+      ),
+    );
     return _panel(
       Padding(
         padding: const EdgeInsets.all(21),
@@ -371,20 +384,12 @@ class _OperationsOverviewState extends State<OperationsOverview> {
             child: Text('No orders right now', style: TextStyle(color: muted)),
           )
         else
-          ...group
-              .take(3)
-              .map(
-                (order) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _orderCard(order, title),
-                ),
-              ),
-        if (group.length > 3)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(
-              '+${group.length - 3} more',
-              style: const TextStyle(color: muted),
+          _QueueOrderList(
+            key: ValueKey('order-queue-list-$title'),
+            itemCount: group.length,
+            itemBuilder: (context, index) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _orderCard(group[index], title),
             ),
           ),
       ],
@@ -592,47 +597,51 @@ class _OperationsOverviewState extends State<OperationsOverview> {
                     ),
                   )
                 else
-                  ...approvals
-                      .take(3)
-                      .map(
-                        (a) => Padding(
-                          padding: const EdgeInsets.only(bottom: 7),
-                          child: InkWell(
-                            onTap: onApprovals,
-                            child: Row(
-                              children: [
-                                _badge(
-                                  a.type.label,
-                                  a.type == InventoryApprovalType.restock
-                                      ? const Color(0xFF15803D)
-                                      : orange,
-                                ),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Text(
-                                    a.type == InventoryApprovalType.discount
-                                        ? '${a.discountDisplay} · ${a.requestedByName}'
-                                        : a.productName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: ink,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  _ago(a.requestedAt),
+                  _QueueOrderList(
+                    key: const ValueKey('pending-approvals-list'),
+                    maxHeight: 200,
+                    itemCount: approvals.length,
+                    itemBuilder: (context, index) {
+                      final a = approvals[index];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: InkWell(
+                          onTap: onApprovals,
+                          child: Row(
+                            children: [
+                              _badge(
+                                a.type.label,
+                                a.type == InventoryApprovalType.restock
+                                    ? const Color(0xFF15803D)
+                                    : orange,
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Text(
+                                  a.type == InventoryApprovalType.discount
+                                      ? '${a.discountDisplay} · ${a.requestedByName}'
+                                      : a.productName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    color: muted,
-                                    fontSize: 12,
+                                    color: ink,
+                                    fontSize: 13,
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              Text(
+                                _ago(a.requestedAt),
+                                style: const TextStyle(
+                                  color: muted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
+                      );
+                    },
+                  ),
               ],
             ),
           ),
@@ -1055,63 +1064,155 @@ class _OperationsOverviewState extends State<OperationsOverview> {
   static final _silent = ValueNotifier<int>(0);
 }
 
-class _HourlySalesBars extends StatelessWidget {
-  const _HourlySalesBars({required this.orders});
+class _HourlySalesBars extends StatefulWidget {
+  const _HourlySalesBars({required this.orders, this.storeHours});
 
   final List<CustomerOrder> orders;
+
+  /// Today's opening..closing hour slots; null shows the whole day.
+  final ({int first, int last})? storeHours;
+
   static const _gcashColor = Color(0xFFF5A400);
+
+  /// Height of the bar area; 0 sits at its bottom.
+  static const double _plotHeight = 112;
+
+  /// Tallest bar: the space above it keeps room for the bar's value label.
+  static const double _maxBarHeight = 82;
+
+  @override
+  State<_HourlySalesBars> createState() => _HourlySalesBarsState();
+}
+
+class _HourlySalesBarsState extends State<_HourlySalesBars> {
+  final _scroll = ScrollController();
+  bool _scrolledToNow = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final currentHour = DateTime.now().hour;
-    final cash = List<double>.filled(currentHour + 1, 0);
-    final gcash = List<double>.filled(currentHour + 1, 0);
-    for (final order in orders) {
+    final cash = List<double>.filled(24, 0);
+    final gcash = List<double>.filled(24, 0);
+    for (final order in widget.orders) {
       final hour = order.createdAt.hour;
-      if (hour > currentHour) continue;
       final buckets = (order.paymentMode ?? '').toLowerCase() == 'gcash'
           ? gcash
           : cash;
       buckets[hour] += order.totalAmount;
     }
+    final hours = hourlyChartHours(
+      storeHours: widget.storeHours,
+      hoursWithSales: [
+        for (var hour = 0; hour < 24; hour++)
+          if (cash[hour] + gcash[hour] > 0) hour,
+      ],
+    );
     var maximum = 0.0;
-    for (var hour = 0; hour <= currentHour; hour++) {
+    for (final hour in hours) {
       final total = cash[hour] + gcash[hour];
       if (total > maximum) maximum = total;
     }
 
+    final scale = ChartAxisScale.forMax(maximum);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ChartYAxis(
+          key: const ValueKey('hourly-sales-y-axis'),
+          scale: scale,
+          plotHeight: _HourlySalesBars._plotHeight,
+          topInset:
+              _HourlySalesBars._plotHeight - _HourlySalesBars._maxBarHeight,
+          width: 44,
+          label: chartAxisMoney,
+        ),
+        Expanded(child: _bars(hours, cash, gcash, currentHour, scale)),
+      ],
+    );
+  }
+
+  /// Once, when the hours don't all fit, scroll so the current hour shows.
+  void _scrollToNow(List<int> hours, int currentHour, double slotWidth) {
+    if (_scrolledToNow) return;
+    _scrolledToNow = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      final index = currentHour < hours.first
+          ? 0
+          : currentHour > hours.last
+          ? hours.length - 1
+          : hours.indexOf(currentHour);
+      // Keep one upcoming hour visible to the right of "now".
+      final target = (index + 2) * slotWidth - position.viewportDimension;
+      _scroll.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+    });
+  }
+
+  Widget _bars(
+    List<int> hours,
+    List<double> cash,
+    List<double> gcash,
+    int currentHour,
+    ChartAxisScale scale,
+  ) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final slotWidth = (constraints.maxWidth / 7).clamp(58.0, 74.0);
-        final barsWidth = slotWidth * (currentHour + 1);
-        final contentWidth = barsWidth > constraints.maxWidth
-            ? barsWidth
-            : constraints.maxWidth;
+        final slotWidth = (constraints.maxWidth / hours.length).clamp(
+          46.0,
+          74.0,
+        );
+        final barsWidth = slotWidth * hours.length;
+        final overflows = barsWidth > constraints.maxWidth;
+        if (overflows) _scrollToNow(hours, currentHour, slotWidth);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             SingleChildScrollView(
               key: const ValueKey('hourly-sales-bars'),
+              controller: _scroll,
               scrollDirection: Axis.horizontal,
-              reverse: true,
               child: SizedBox(
-                width: contentWidth,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    for (var hour = 0; hour <= currentHour; hour++)
-                      SizedBox(
-                        width: slotWidth,
-                        child: _hourBar(hour, cash[hour], gcash[hour], maximum),
-                      ),
-                  ],
+                width: overflows ? barsWidth : constraints.maxWidth,
+                child: CustomPaint(
+                  painter: ChartGridPainter(
+                    scale: scale,
+                    plotHeight: _HourlySalesBars._plotHeight,
+                    topInset:
+                        _HourlySalesBars._plotHeight -
+                        _HourlySalesBars._maxBarHeight,
+                  ),
+                  child: Row(
+                    // Top-aligned so the bars' base lines up with the axis.
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final hour in hours)
+                        SizedBox(
+                          width: slotWidth,
+                          // Bars scale to the axis top so they meet its labels.
+                          child: _hourBar(
+                            hour,
+                            cash[hour],
+                            gcash[hour],
+                            scale.max,
+                            upcoming: hour > currentHour,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            if (barsWidth > constraints.maxWidth) ...[
+            if (overflows) ...[
               const SizedBox(height: 4),
               const Text(
-                'Scroll for earlier hours',
+                'Scroll to see more hours',
                 style: TextStyle(color: OperationsOverview.muted, fontSize: 11),
               ),
             ],
@@ -1121,9 +1222,17 @@ class _HourlySalesBars extends StatelessWidget {
     );
   }
 
-  Widget _hourBar(int hour, double cash, double gcash, double maximum) {
+  Widget _hourBar(
+    int hour,
+    double cash,
+    double gcash,
+    double maximum, {
+    bool upcoming = false,
+  }) {
     final total = cash + gcash;
-    final height = maximum == 0 ? 0.0 : 82 * total / maximum;
+    final height = maximum == 0
+        ? 0.0
+        : _HourlySalesBars._maxBarHeight * total / maximum;
     final cashHeight = total == 0 ? 0.0 : height * cash / total;
     final gcashHeight = height - cashHeight;
     return Tooltip(
@@ -1139,7 +1248,7 @@ class _HourlySalesBars extends StatelessWidget {
           key: ValueKey('hourly-sales-bar-$hour'),
           children: [
             SizedBox(
-              height: 112,
+              height: _HourlySalesBars._plotHeight,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -1173,7 +1282,7 @@ class _HourlySalesBars extends StatelessWidget {
                             Container(
                               key: ValueKey('hourly-sales-gcash-$hour'),
                               height: gcashHeight,
-                              color: _gcashColor,
+                              color: _HourlySalesBars._gcashColor,
                             ),
                           if (cashHeight > 0)
                             Container(
@@ -1190,11 +1299,19 @@ class _HourlySalesBars extends StatelessWidget {
             ),
             const Divider(height: 1, color: OperationsOverview.line),
             const SizedBox(height: 8),
-            Text(
-              _hourLabel(hour),
-              style: const TextStyle(
-                color: OperationsOverview.muted,
-                fontSize: 12,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _hourLabel(hour),
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  // Hours still to come today are faded.
+                  color: OperationsOverview.muted.withValues(
+                    alpha: upcoming ? 0.45 : 1,
+                  ),
+                  fontSize: 12,
+                ),
               ),
             ),
           ],
@@ -1216,4 +1333,51 @@ class _HourlySalesBars extends StatelessWidget {
     }
     return '₱${amount.toStringAsFixed(amount == amount.roundToDouble() ? 0 : 2)}';
   }
+}
+
+/// Scrollable list used by the Overview's Order queue columns and pending
+/// Approvals. Short lists size to their content; longer ones stop at
+/// [maxHeight] and scroll with a visible scrollbar so every entry stays
+/// reachable.
+class _QueueOrderList extends StatefulWidget {
+  const _QueueOrderList({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+    this.maxHeight = 420,
+  });
+
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+  final double maxHeight;
+
+  @override
+  State<_QueueOrderList> createState() => _QueueOrderListState();
+}
+
+class _QueueOrderListState extends State<_QueueOrderList> {
+  final _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: widget.maxHeight),
+    child: Scrollbar(
+      controller: _controller,
+      thumbVisibility: true,
+      child: ListView.builder(
+        controller: _controller,
+        shrinkWrap: true,
+        primary: false,
+        padding: const EdgeInsets.only(right: 10),
+        itemCount: widget.itemCount,
+        itemBuilder: widget.itemBuilder,
+      ),
+    ),
+  );
 }

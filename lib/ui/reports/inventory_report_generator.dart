@@ -47,13 +47,6 @@ class InventoryReportGenerator {
   }) async {
     final doc = pw.Document(theme: await ReportFonts.theme());
 
-    final double totalReceived = items.fold(0.0, (s, e) => s + e.received);
-    final double totalIssued = items.fold(0.0, (s, e) => s + e.issued);
-    final double totalValue = items.fold(0.0, (s, e) => s + e.totalValue);
-    final int withMovement =
-        items.where((e) => e.received > 0 || e.issued > 0).length;
-    final int outOfStock = items.where((e) => e.endingQty <= 0).length;
-
     final reportRef =
         'IR-${generatedAt.year}${_two(generatedAt.month)}'
         '${_two(generatedAt.day)}-${_two(generatedAt.hour)}'
@@ -79,18 +72,7 @@ class InventoryReportGenerator {
           generatedAt: generatedAt,
         ),
         build: (context) => [
-          _summaryBox(
-            itemCount: items.length,
-            totalReceived: totalReceived,
-            totalIssued: totalIssued,
-            totalValue: totalValue,
-            withMovement: withMovement,
-            outOfStock: outOfStock,
-          ),
-          pw.SizedBox(height: 16),
-          _table(context, items),
-          pw.SizedBox(height: 4),
-          _totalsRow(totalReceived, totalIssued, totalValue),
+          ...section(context, items),
           pw.SizedBox(height: 32),
           _signatureBlock(),
         ],
@@ -98,6 +80,42 @@ class InventoryReportGenerator {
     );
 
     return doc.save();
+  }
+
+  /// Value of the ending stock of [items].
+  static double inventoryValue(List<InventoryReportEntry> items) =>
+      items.fold(0.0, (s, e) => s + e.totalValue);
+
+  /// Items whose ending stock is zero or less.
+  static int outOfStockCount(List<InventoryReportEntry> items) =>
+      items.where((e) => e.endingQty <= 0).length;
+
+  /// The inventory body — summary box, item table and totals — shared by
+  /// this report and the combined sales & inventory report.
+  static List<pw.Widget> section(
+    pw.Context context,
+    List<InventoryReportEntry> items,
+  ) {
+    final double totalReceived = items.fold(0.0, (s, e) => s + e.received);
+    final double totalIssued = items.fold(0.0, (s, e) => s + e.issued);
+    final double totalValue = inventoryValue(items);
+    final int withMovement = items
+        .where((e) => e.received > 0 || e.issued > 0)
+        .length;
+    return [
+      _summaryBox(
+        itemCount: items.length,
+        totalReceived: totalReceived,
+        totalIssued: totalIssued,
+        totalValue: totalValue,
+        withMovement: withMovement,
+        outOfStock: outOfStockCount(items),
+      ),
+      pw.SizedBox(height: 16),
+      _table(context, items),
+      pw.SizedBox(height: 4),
+      _totalsRow(totalReceived, totalIssued, totalValue),
+    ];
   }
 
   // --- Header / Footer ---------------------------------------------------
@@ -274,7 +292,10 @@ class InventoryReportGenerator {
                 ),
                 pw.SizedBox(height: 6),
                 _summaryLine('Items With Movement', '$withMovement'),
-                _summaryLine('Items Without Movement', '${itemCount - withMovement}'),
+                _summaryLine(
+                  'Items Without Movement',
+                  '${itemCount - withMovement}',
+                ),
                 _summaryLine(
                   'Out of Stock',
                   '$outOfStock',
@@ -310,7 +331,10 @@ class InventoryReportGenerator {
 
   // --- Table -------------------------------------------------------------
 
-  static pw.Widget _table(pw.Context context, List<InventoryReportEntry> items) {
+  static pw.Widget _table(
+    pw.Context context,
+    List<InventoryReportEntry> items,
+  ) {
     final headers = [
       'Item Code',
       'Item Name',
@@ -450,8 +474,18 @@ class InventoryReportGenerator {
   }
 
   static const _months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
 
   static String _formatDateTime(DateTime d) {
