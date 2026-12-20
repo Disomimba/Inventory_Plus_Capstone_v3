@@ -8,6 +8,7 @@ import '../data/inventory.dart';
 import '../logic/inventory_controller.dart';
 import '../logic/product_image_url.dart';
 import '../logic/product_level.dart';
+import 'widgets/hover_image_preview.dart';
 import 'widgets/app_dialog.dart';
 import 'widgets/app_toast.dart';
 import 'widgets/app_styled_dropdown.dart';
@@ -1330,7 +1331,10 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
   }
 
   Widget _inventoryThumbnail(InventoryItem item, {double size = 36}) =>
-      Container(
+      HoverImagePreview(
+        imageUrl: item.imageUrl,
+        caption: item.name,
+        child: Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
@@ -1350,6 +1354,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                   color: _warmMuted,
                 ),
               ),
+        ),
       );
 
   Widget _inventoryReferenceRow(InventoryItem item, bool disabled) {
@@ -1759,7 +1764,10 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ClipRRect(
+                    HoverImagePreview(
+                      imageUrl: item.imageUrl,
+                      caption: item.name,
+                      child: ClipRRect(
                       borderRadius: BorderRadius.circular(9),
                       child: SizedBox(
                         width: 56,
@@ -1785,6 +1793,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                                     ),
                               ),
                       ),
+                    ),
                     ),
                     const SizedBox(width: 11),
                     Expanded(

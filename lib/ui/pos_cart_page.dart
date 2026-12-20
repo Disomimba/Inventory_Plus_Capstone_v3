@@ -13,6 +13,7 @@ import '../logic/inventory_controller.dart';
 import '../logic/payment_reference.dart';
 import '../services/order_auto_assignment_service.dart';
 import '../services/staff_presence_service.dart';
+import 'widgets/hover_image_preview.dart';
 import 'widgets/app_toast.dart';
 import 'widgets/app_dialog.dart';
 import 'widgets/helper_assignment_selector.dart';
@@ -4333,13 +4334,17 @@ class _PosCartPageState extends State<PosCartPage> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            ClipRRect(
+                            HoverImagePreview(
+                              imageUrl: item.imageUrl,
+                              caption: item.name,
+                              child: ClipRRect(
                               borderRadius: BorderRadius.circular(9),
                               child: SizedBox(
                                 width: 90,
                                 height: 90,
                                 child: _buildImage(item.imageUrl),
                               ),
+                            ),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
@@ -4523,13 +4528,17 @@ class _PosCartPageState extends State<PosCartPage> {
                 flex: 5,
                 child: Row(
                   children: [
-                    ClipRRect(
+                    HoverImagePreview(
+                      imageUrl: item.imageUrl,
+                      caption: item.name,
+                      child: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
                       child: SizedBox(
                         height: 43,
                         width: 43,
                         child: _buildImage(item.imageUrl),
                       ),
+                    ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -4694,13 +4703,17 @@ class _PosCartPageState extends State<PosCartPage> {
             children: [
               Row(
                 children: [
-                  ClipRRect(
+                  HoverImagePreview(
+                    imageUrl: item.imageUrl,
+                    caption: item.name,
+                    child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: SizedBox(
                       width: 42,
                       height: 42,
                       child: _buildImage(item.imageUrl),
                     ),
+                  ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
