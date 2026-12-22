@@ -3458,7 +3458,7 @@ class InventoryController {
     final after = finiteNumber(row['new_quantity']);
     if (change == null || after == null || after < 0) return null;
     final expectedChange = request.type == InventoryApprovalType.restock
-        ? request.quantity
+        ? request.receivedQuantity ?? request.quantity
         : -request.quantity;
     final onHand = after - change;
     if ((change - expectedChange).abs() > 0.000001 ||

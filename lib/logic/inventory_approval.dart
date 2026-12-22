@@ -133,10 +133,15 @@ class InventoryApprovalRequest {
 
   bool get isDiscount => type == InventoryApprovalType.discount;
 
+  bool get isAwaitingDelivery =>
+      type == InventoryApprovalType.restock &&
+      orderedQuantity != null &&
+      receivedAt == null;
+
   String get displayStatus => isDiscount && usedAt != null
       ? 'Used'
       : type == InventoryApprovalType.restock && orderedQuantity != null
-      ? (receivedAt == null ? 'Ordered' : 'Received')
+      ? (receivedAt == null ? 'Awaiting delivery' : 'Received')
       : status.label;
 
   String get discountDisplay {

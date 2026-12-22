@@ -24,10 +24,14 @@ class ApprovalProofPicker extends StatefulWidget {
     super.key,
     required this.onChanged,
     this.busy = false,
+    this.title = 'Proof of Request',
+    this.description = 'Photo evidence is required for Admin verification.',
   });
 
   final ValueChanged<ApprovalProofSelection?> onChanged;
   final bool busy;
+  final String title;
+  final String description;
 
   @override
   State<ApprovalProofPicker> createState() => _ApprovalProofPickerState();
@@ -108,10 +112,7 @@ class _ApprovalProofPickerState extends State<ApprovalProofPicker> {
       setState(() {
         _error = error is FormatException
             ? error.message.toString()
-            : AppErrorMapper.message(
-                error,
-                fallback: AppErrorCategory.upload,
-              );
+            : AppErrorMapper.message(error, fallback: AppErrorCategory.upload);
       });
     } finally {
       if (mounted) setState(() => _picking = false);
@@ -144,19 +145,19 @@ class _ApprovalProofPickerState extends State<ApprovalProofPicker> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(LucideIcons.camera, size: 17, color: _blue),
-              SizedBox(width: 8),
+              const Icon(LucideIcons.camera, size: 17, color: _blue),
+              const SizedBox(width: 8),
               Text(
-                'Proof of Request',
-                style: TextStyle(
+                widget.title,
+                style: const TextStyle(
                   fontWeight: FontWeight.w800,
                   fontFamily: _font,
                 ),
               ),
-              SizedBox(width: 6),
-              Text(
+              const SizedBox(width: 6),
+              const Text(
                 '*',
                 style: TextStyle(
                   color: Colors.red,
@@ -166,9 +167,9 @@ class _ApprovalProofPickerState extends State<ApprovalProofPicker> {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Photo evidence is required for Admin verification.',
-            style: TextStyle(
+          Text(
+            widget.description,
+            style: const TextStyle(
               color: Color(0xFF64748B),
               fontSize: 12,
               fontFamily: _font,

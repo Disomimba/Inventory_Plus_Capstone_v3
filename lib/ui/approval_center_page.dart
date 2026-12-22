@@ -364,6 +364,8 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                   request.displayStatus,
                   request.usedAt != null
                       ? const Color(0xFF475569)
+                      : request.isAwaitingDelivery
+                      ? const Color(0xFF9A5B00)
                       : _statusColor(request.status),
                 ),
               ],
@@ -1058,9 +1060,19 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
-    final records = (snapshot?.requests ?? const <InventoryApprovalRequest>[])
-        .where((request) => _typeFilter == null || request.type == _typeFilter)
-        .toList(growable: false);
+    final records =
+        (snapshot?.requests ?? const <InventoryApprovalRequest>[])
+            .where(
+              (request) => _typeFilter == null || request.type == _typeFilter,
+            )
+            .toList(growable: false)
+          ..sort(
+            (a, b) =>
+                _status == InventoryApprovalStatus.approved &&
+                    a.isAwaitingDelivery != b.isAwaitingDelivery
+                ? (a.isAwaitingDelivery ? -1 : 1)
+                : b.requestedAt.compareTo(a.requestedAt),
+          );
     final selected = records.isEmpty
         ? null
         : records.firstWhere(
@@ -1322,7 +1334,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  '${status.label}$count',
+                  '${status == InventoryApprovalStatus.approved ? 'Ordered / approved' : status.label}$count',
                   style: TextStyle(
                     color: active ? Colors.white : const Color(0xFF766C66),
                     fontSize: 12,
@@ -1352,7 +1364,11 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         ? '${request.discountDisplay} off ${_money(request.subtotalAmount)} cart'
         : '${request.productName} · ${_qty(request.quantity)} ${request.unit}';
     return Material(
-      color: selected ? const Color(0xFFFFF0E8) : Colors.white,
+      color: request.isAwaitingDelivery
+          ? (selected ? const Color(0xFFFFE9D7) : const Color(0xFFFFF8EF))
+          : selected
+          ? const Color(0xFFFFF0E8)
+          : Colors.white,
       child: InkWell(
         onTap: mobile
             ? () => _openMobileApproval(request)
@@ -1375,6 +1391,10 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                     Row(
                       children: [
                         _typeBadge(request.type, request.type.label),
+                        if (request.isAwaitingDelivery) ...[
+                          const SizedBox(width: 6),
+                          _chip('Awaiting delivery', const Color(0xFFB45309)),
+                        ],
                         const Spacer(),
                         Text(
                           _relativeWhen(request.requestedAt),
@@ -2319,6 +2339,16 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         after ? 'Not applied' : _qty(request.stockAtRequest),
       );
     }
+    if (request.type == InventoryApprovalType.restock) {
+      return _metric(
+        after ? 'Current stock' : 'Received',
+        _qty(
+          after
+              ? request.currentStock
+              : (request.receivedQuantity ?? request.quantity),
+        ),
+      );
+    }
     final transactionId = request.transactionId;
     if (transactionId == null || transactionId.isEmpty) {
       return _metric(after ? 'After' : 'On hand', 'Unavailable');
@@ -2438,19 +2468,53 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
 
   Widget _decisionBanner(InventoryApprovalRequest request) {
     final approved = request.status == InventoryApprovalStatus.approved;
-    final color = approved ? const Color(0xFF078443) : const Color(0xFFD11A1A);
+    final awaiting = request.isAwaitingDelivery;
+    final color = awaiting
+        ? const Color(0xFF9A5B00)
+        : approved
+        ? const Color(0xFF078443)
+        : const Color(0xFFD11A1A);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: .09),
+        color: awaiting
+            ? const Color(0xFFFFF1CB)
+            : color.withValues(alpha: .09),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (awaiting) ...[
+            const Row(
+              children: [
+                Icon(LucideIcons.truck, color: Color(0xFF9A5B00), size: 18),
+                SizedBox(width: 8),
+                Text(
+                  'AWAITING DELIVERY',
+                  style: TextStyle(
+                    color: Color(0xFF9A5B00),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: .4,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Admin ordered ${_qty(request.orderedQuantity!)} ${request.unit}. Stock has not changed yet.',
+              style: const TextStyle(color: Color(0xFF7C4A03), fontSize: 12),
+            ),
+            const SizedBox(height: 7),
+          ],
           Text(
-            '${approved ? request.displayStatus : 'Rejected'} by ${request.reviewedByName ?? 'Administrator'}'
+            '${awaiting
+                ? 'Ordered'
+                : approved
+                ? request.displayStatus
+                : 'Rejected'} by ${request.reviewedByName ?? 'Administrator'}'
             '${request.reviewedAt == null ? '' : ' · ${_when(request.reviewedAt!)}'}',
             style: TextStyle(
               color: color,

@@ -141,7 +141,7 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
                               ),
                               SizedBox(height: 5),
                               Text(
-                                'Restock and write-off requests you’ve sent.',
+                                'Your requests and restock orders awaiting delivery.',
                                 style: TextStyle(
                                   fontSize: 13,
                                   color: _dashboardMuted,
@@ -181,7 +181,10 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
                       builder: (context, snapshot) {
                         final requests = [...?snapshot.data]
                           ..sort(
-                            (a, b) => b.requestedAt.compareTo(a.requestedAt),
+                            (a, b) =>
+                                a.isAwaitingDelivery != b.isAwaitingDelivery
+                                ? (a.isAwaitingDelivery ? -1 : 1)
+                                : b.requestedAt.compareTo(a.requestedAt),
                           );
 
                         final visibleRequests = requests.where((request) {
@@ -211,7 +214,9 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
                                   for (final status
                                       in InventoryApprovalStatus.values)
                                     _helperDashboardChip(
-                                      status.label,
+                                      status == InventoryApprovalStatus.approved
+                                          ? 'Ordered / approved'
+                                          : status.label,
                                       count(status),
                                       status,
                                     ),
@@ -317,11 +322,13 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
     final reason = request.reason?.trim() ?? '';
     final status = request.status;
 
-    final statusColor = switch (status) {
-      InventoryApprovalStatus.pending => const Color(0xFFB45309),
-      InventoryApprovalStatus.approved => const Color(0xFF15803D),
-      InventoryApprovalStatus.rejected => const Color(0xFFB42318),
-    };
+    final statusColor = request.isAwaitingDelivery
+        ? const Color(0xFF9A5B00)
+        : switch (status) {
+            InventoryApprovalStatus.pending => const Color(0xFFB45309),
+            InventoryApprovalStatus.approved => const Color(0xFF15803D),
+            InventoryApprovalStatus.rejected => const Color(0xFFB42318),
+          };
 
     final isMobile = MediaQuery.sizeOf(context).width < 600;
 
@@ -343,8 +350,15 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
         vertical: 16,
       ),
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: _dashboardBorder),
+        color: request.isAwaitingDelivery
+            ? const Color(0xFFFFFAF1)
+            : Colors.white,
+        border: Border.all(
+          color: request.isAwaitingDelivery
+              ? const Color(0xFFE8B66A)
+              : _dashboardBorder,
+          width: request.isAwaitingDelivery ? 1.5 : 1,
+        ),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
@@ -369,6 +383,18 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
                   ),
                 ),
                 const SizedBox(height: 4),
+                if (request.isAwaitingDelivery) ...[
+                  const Text(
+                    'AWAITING DELIVERY',
+                    style: TextStyle(
+                      color: Color(0xFF9A5B00),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: .4,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                ],
                 Text(
                   details.join(' · '),
                   maxLines: isMobile ? 3 : 2,
@@ -397,7 +423,12 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
                   const SizedBox(height: 8),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: TextButton(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _orange,
+                        foregroundColor: Colors.white,
+                        visualDensity: VisualDensity.compact,
+                      ),
                       onPressed: () async {
                         final received = await showRestockReceiptDialog(
                           context: context,
@@ -406,7 +437,8 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
                         );
                         if (received && mounted) await _refresh();
                       },
-                      child: const Text('Mark delivery received'),
+                      icon: const Icon(Icons.inventory_2_outlined, size: 15),
+                      label: const Text('Mark delivery received'),
                     ),
                   ),
                 ],
@@ -422,19 +454,21 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
             ),
           ),
           const SizedBox(width: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.08),
-              border: Border.all(color: statusColor.withValues(alpha: 0.24)),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              request.displayStatus,
-              style: TextStyle(
-                color: statusColor,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.08),
+                border: Border.all(color: statusColor.withValues(alpha: 0.24)),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                request.displayStatus,
+                style: TextStyle(
+                  color: statusColor,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
