@@ -13,6 +13,7 @@ import '../services/app_logger.dart';
 import 'widgets/app_toast.dart';
 import 'widgets/app_styled_dropdown.dart';
 import 'widgets/approval_proof_picker.dart';
+import 'widgets/restock_receipt_dialog.dart';
 import 'scanner_search_page.dart';
 import 'cashier_requests_page.dart' show showSharedStockRequestDialog;
 
@@ -42,7 +43,7 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
   @override
   void initState() {
     super.initState();
-    _history = widget.controller.fetchMyInventoryApprovalRequests();
+    _history = _loadRequests();
     _approvalChangesSubscription = widget.approvalChanges?.listen((_) {
       if (mounted) _refresh();
     });
@@ -55,13 +56,25 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
   }
 
   Future<void> _refresh() async {
-    final next = widget.controller.fetchMyInventoryApprovalRequests();
+    final next = _loadRequests();
     setState(() => _history = next);
     try {
       await next;
     } catch (_) {
       // The request list displays a retry action.
     }
+  }
+
+  Future<List<InventoryApprovalRequest>> _loadRequests() async {
+    final results = await Future.wait([
+      widget.controller.fetchMyInventoryApprovalRequests(),
+      widget.controller.fetchOpenRestockOrders(),
+    ]);
+    final byId = <String, InventoryApprovalRequest>{};
+    for (final request in results.expand((list) => list)) {
+      byId[request.id] = request;
+    }
+    return byId.values.toList(growable: false);
   }
 
   Future<void> _openNewRequest() async {
@@ -78,15 +91,12 @@ class _HelperRequestPageState extends State<HelperRequestPage> {
     }
   }
 
-  
-@override
+  @override
   Widget build(BuildContext context) {
     return _buildRequestDashboard();
   }
 
-
-
-static const Color _dashboardBg = Color(0xFFF7F6F4);
+  static const Color _dashboardBg = Color(0xFFF7F6F4);
   static const Color _dashboardInk = Color(0xFF1B1A18);
   static const Color _dashboardMuted = Color(0xFF80746E);
   static const Color _dashboardBorder = Color(0xFFE8E1DA);
@@ -122,7 +132,7 @@ static const Color _dashboardBg = Color(0xFFF7F6F4);
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'My requests',
+                                'Requests and deliveries',
                                 style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w700,
@@ -318,6 +328,10 @@ static const Color _dashboardBg = Color(0xFFF7F6F4);
     final details = <String>[
       request.type.label,
       '${_quantity(request.quantity)} ${request.unit}',
+      if (request.orderedQuantity != null)
+        'Admin ordered ${_quantity(request.orderedQuantity!)} ${request.unit}',
+      if (request.receivedQuantity != null)
+        'Received ${_quantity(request.receivedQuantity!)} ${request.unit}',
       if (reason.isNotEmpty) reason,
       _helperDashboardTime(request.requestedAt),
     ];
@@ -377,6 +391,33 @@ static const Color _dashboardBg = Color(0xFFF7F6F4);
                     ),
                   ),
                 ],
+                if (request.type == InventoryApprovalType.restock &&
+                    request.orderedQuantity != null &&
+                    request.receivedAt == null) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () async {
+                        final received = await showRestockReceiptDialog(
+                          context: context,
+                          controller: widget.controller,
+                          request: request,
+                        );
+                        if (received && mounted) await _refresh();
+                      },
+                      child: const Text('Mark delivery received'),
+                    ),
+                  ),
+                ],
+                if (request.reviewNote?.trim().isNotEmpty == true)
+                  Text(
+                    'Admin: ${request.reviewNote}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: _dashboardMuted,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -454,7 +495,6 @@ static const Color _dashboardBg = Color(0xFFF7F6F4);
 
     return '${date.month}/${date.day}/${date.year}';
   }
-
 
   Widget _requestHistory() => FutureBuilder<List<InventoryApprovalRequest>>(
     future: _history,
@@ -565,8 +605,8 @@ static const Color _dashboardBg = Color(0xFFF7F6F4);
             ),
           ),
           const SizedBox(width: 8),
-          
-Container(
+
+          Container(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
             decoration: BoxDecoration(
               color: statusColor.withValues(alpha: 0.08),
@@ -582,7 +622,6 @@ Container(
               ),
             ),
           ),
-
         ],
       ),
     );

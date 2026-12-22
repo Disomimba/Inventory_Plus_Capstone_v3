@@ -71,7 +71,8 @@ Deno.serve(async (request) => {
     const contentType = request.headers.get('content-type') ?? '';
     if (contentType.includes('multipart/form-data')) {
       const form = await request.formData();
-      if (form.get('action') !== 'upload') {
+      const action = form.get('action')?.toString();
+      if (action !== 'upload' && action !== 'receiptUpload') {
         return json({ error: 'Unsupported evidence action' }, 400);
       }
       const file = form.get('file');
@@ -84,12 +85,29 @@ Deno.serve(async (request) => {
       if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mimeType)) {
         return json({ error: 'Unsupported proof image type' }, 400);
       }
-      if (operationId.length < 16) {
+      const requestId = form.get('requestId')?.toString().trim() ?? '';
+      if (action === 'upload' && operationId.length < 16) {
         return json({ error: 'Unable to complete the upload. Please try again.' }, 400);
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (!hasImageSignature(bytes, mimeType)) {
         return json({ error: 'The selected file is not a valid image' }, 400);
+      }
+
+      if (action === 'receiptUpload') {
+        const { data: path, error: pathError } = await admin.rpc(
+          'restock_receipt_evidence_path_v1',
+          { p_session_token: sessionToken, p_request_id: requestId },
+        );
+        if (pathError || !path) return json({ error: 'Restock order is unavailable' }, 403);
+        const { error: uploadError } = await admin.storage
+          .from('approval_evidence')
+          .upload(path, new Blob([bytes], { type: mimeType }), {
+            contentType: mimeType,
+            upsert: true,
+          });
+        if (uploadError) return json({ error: 'Unable to upload receipt proof' }, 400);
+        return json({ storagePath: path, fileName, mimeType });
       }
 
       await cleanupExpiredEvidence(admin, sessionToken);
@@ -132,11 +150,13 @@ Deno.serve(async (request) => {
     }
 
     const body = await request.json();
-    if (body?.action !== 'signedUrl' || typeof body?.requestId !== 'string') {
+    if (!['signedUrl', 'receiptSignedUrl'].includes(body?.action) || typeof body?.requestId !== 'string') {
       return json({ error: 'Unsupported evidence action' }, 400);
     }
     const { data: storagePath, error: accessError } = await admin.rpc(
-      'inventory_approval_evidence_access_v1',
+      body.action === 'receiptSignedUrl'
+        ? 'restock_receipt_proof_access_v1'
+        : 'inventory_approval_evidence_access_v1',
       { p_session_token: sessionToken, p_request_id: body.requestId },
     );
     if (accessError) return json({ error: 'Approval evidence is unavailable' }, 403);

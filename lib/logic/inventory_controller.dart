@@ -1655,6 +1655,20 @@ class InventoryController {
         .toList(growable: false);
   }
 
+  Future<List<InventoryApprovalRequest>> fetchOpenRestockOrders() async {
+    final response = await supabase.rpc(
+      'open_restock_orders_v1',
+      params: {'p_session_token': _requireSessionToken()},
+    );
+    return (response as List<dynamic>? ?? const [])
+        .map(
+          (row) => InventoryApprovalRequest.fromJson(
+            Map<String, dynamic>.from(row as Map),
+          ),
+        )
+        .toList(growable: false);
+  }
+
   Future<BodegeroLoadingHistoryPage> fetchMyLoadingHistory({
     int page = 1,
     String search = '',
@@ -1738,6 +1752,20 @@ class InventoryController {
     return data['signedUrl']?.toString();
   }
 
+  Future<String?> fetchRestockReceiptProofUrl(String requestId) async {
+    final response = await supabase.functions.invoke(
+      'approval-evidence',
+      headers: <String, String>{'x-app-session-token': _requireSessionToken()},
+      body: <String, dynamic>{
+        'action': 'receiptSignedUrl',
+        'requestId': requestId,
+      },
+    );
+    return Map<String, dynamic>.from(
+      response.data as Map,
+    )['signedUrl']?.toString();
+  }
+
   Future<Map<InventoryApprovalStatus, int>> fetchApprovalStatusCounts() async {
     if (!isAdmin) {
       throw StateError('Only Admin accounts may review approval requests.');
@@ -1802,11 +1830,110 @@ class InventoryController {
   Future<InventoryApprovalRequest> approveInventoryApprovalRequest(
     String requestId, {
     String? reviewNote,
-  }) => _reviewInventoryApprovalRequest(
-    requestId,
-    approve: true,
-    reviewNote: reviewNote,
-  );
+    double? orderedQuantity,
+  }) => orderedQuantity == null
+      ? _reviewInventoryApprovalRequest(
+          requestId,
+          approve: true,
+          reviewNote: reviewNote,
+        )
+      : _orderRestock(requestId, orderedQuantity, reviewNote);
+
+  Future<InventoryApprovalRequest> _orderRestock(
+    String requestId,
+    double quantity,
+    String? reviewNote,
+  ) async {
+    if (!isAdmin) throw StateError('Only Admin can order restocks.');
+    if (!quantity.isFinite || quantity <= 0) {
+      throw ArgumentError.value(
+        quantity,
+        'quantity',
+        'Must be greater than zero',
+      );
+    }
+    final response = await supabase.rpc(
+      'order_restock_request_v1',
+      params: {
+        'p_session_token': _requireSessionToken(),
+        'p_request_id': requestId,
+        'p_ordered_quantity': quantity,
+        'p_review_note': reviewNote?.trim(),
+      },
+    );
+    final request = InventoryApprovalRequest.fromJson(
+      Map<String, dynamic>.from(response as Map),
+    );
+    _invalidateApprovalPages(refreshVisible: true);
+    await _notifyApprovalLifecycle(request);
+    return request;
+  }
+
+  Future<InventoryApprovalRequest> receiveRestock(
+    String requestId,
+    double quantity, {
+    Uint8List? proofBytes,
+    String? proofFileName,
+    String? proofMimeType,
+  }) async {
+    if (!quantity.isFinite || quantity <= 0) {
+      throw ArgumentError.value(
+        quantity,
+        'quantity',
+        'Must be greater than zero',
+      );
+    }
+    final role = currentUserRole?.toLowerCase();
+    if (role != 'admin' && role != 'helper' && role != 'bodegero') {
+      throw StateError('Only Admin or Helper can receive a restock.');
+    }
+    if (role != 'admin' && (proofBytes == null || proofBytes.isEmpty)) {
+      throw StateError('Image proof is required for staff receipt.');
+    }
+    String? path;
+    if (proofBytes != null) {
+      final response = await supabase.functions.invoke(
+        'approval-evidence',
+        headers: {'x-app-session-token': _requireSessionToken()},
+        body: {
+          'action': 'receiptUpload',
+          'requestId': requestId,
+          'fileName': proofFileName ?? 'receipt.jpg',
+          'mimeType': proofMimeType ?? 'image/jpeg',
+        },
+        files: [
+          http.MultipartFile.fromBytes(
+            'file',
+            proofBytes,
+            filename: proofFileName ?? 'receipt.jpg',
+          ),
+        ],
+      );
+      path = Map<String, dynamic>.from(
+        response.data as Map,
+      )['storagePath']?.toString();
+      if (path == null || path.isEmpty)
+        throw StateError('Receipt proof upload failed.');
+    }
+    final response = await supabase.rpc(
+      'receive_restock_request_v1',
+      params: {
+        'p_session_token': _requireSessionToken(),
+        'p_request_id': requestId,
+        'p_received_quantity': quantity,
+        'p_proof_path': path,
+        'p_proof_file_name': path == null ? null : proofFileName,
+        'p_proof_mime_type': path == null ? null : proofMimeType,
+      },
+    );
+    final request = InventoryApprovalRequest.fromJson(
+      Map<String, dynamic>.from(response as Map),
+    );
+    _invalidateApprovalPages(refreshVisible: true);
+    await _refreshInventoryFromDatabase();
+    await _notifyApprovalLifecycle(request);
+    return request;
+  }
 
   /// Read-only verification after an approval response is lost. A missing row
   /// means the outcome is unknown; callers must never infer that retry is safe.

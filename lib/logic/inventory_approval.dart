@@ -67,6 +67,11 @@ class InventoryApprovalRequest {
     this.reviewedAt,
     this.reviewNote,
     this.transactionId,
+    this.orderedQuantity,
+    this.receivedQuantity,
+    this.receivedAt,
+    this.receivedByName,
+    this.receiptProofPath,
     this.proofStoragePath,
     this.proofFileName,
     this.proofMimeType,
@@ -105,6 +110,11 @@ class InventoryApprovalRequest {
   final DateTime? reviewedAt;
   final String? reviewNote;
   final String? transactionId;
+  final double? orderedQuantity;
+  final double? receivedQuantity;
+  final DateTime? receivedAt;
+  final String? receivedByName;
+  final String? receiptProofPath;
   final String? proofStoragePath;
   final String? proofFileName;
   final String? proofMimeType;
@@ -123,8 +133,11 @@ class InventoryApprovalRequest {
 
   bool get isDiscount => type == InventoryApprovalType.discount;
 
-  String get displayStatus =>
-      isDiscount && usedAt != null ? 'Used' : status.label;
+  String get displayStatus => isDiscount && usedAt != null
+      ? 'Used'
+      : type == InventoryApprovalType.restock && orderedQuantity != null
+      ? (receivedAt == null ? 'Ordered' : 'Received')
+      : status.label;
 
   String get discountDisplay {
     final value = discountValue ?? 0;
@@ -207,6 +220,11 @@ class InventoryApprovalRequest {
       reviewedAt: optionalDate('reviewed_at'),
       reviewNote: json['review_note']?.toString(),
       transactionId: json['transaction_id']?.toString(),
+      orderedQuantity: (json['ordered_quantity'] as num?)?.toDouble(),
+      receivedQuantity: (json['received_quantity'] as num?)?.toDouble(),
+      receivedAt: optionalDate('received_at'),
+      receivedByName: json['received_by_name']?.toString(),
+      receiptProofPath: json['receipt_proof_path']?.toString(),
       proofStoragePath: json['proof_storage_path']?.toString(),
       proofFileName: json['proof_file_name']?.toString(),
       proofMimeType: json['proof_mime_type']?.toString(),
@@ -245,6 +263,7 @@ class PendingStockRequest {
     required this.unit,
     this.productName,
     this.reason,
+    this.status = 'pending',
   });
 
   final InventoryApprovalType type;
@@ -255,6 +274,7 @@ class PendingStockRequest {
   final String unit;
   final String? productName;
   final String? reason;
+  final String status;
 
   /// [fallbackType] is used when the JSON has no recognised `request_type`.
   factory PendingStockRequest.fromJson(
@@ -275,6 +295,7 @@ class PendingStockRequest {
     unit: (json['unit'] ?? '').toString(),
     productName: json['product_name']?.toString(),
     reason: json['reason']?.toString(),
+    status: json['status']?.toString() ?? 'pending',
   );
 
   String get _who {
@@ -329,7 +350,8 @@ class PendingStockRequest {
     final what = type == InventoryApprovalType.restock
         ? 'Restock already requested'
         : 'Already reported as write-off';
-    return '$what by $_who$_when$amount. It is waiting for Admin review.';
+    return '$what by $_who$_when$amount. '
+        '${status == 'ordered' ? 'It has been ordered and is awaiting delivery.' : 'It is waiting for Admin review.'}';
   }
 }
 

@@ -518,6 +518,16 @@ class _CashierRequestsPageState extends State<CashierRequestsPage> {
                   ),
                 ),
               ],
+              if (request.orderedQuantity != null)
+                Text(
+                  'Admin ordered ${_quantity(request.orderedQuantity!)} ${request.unit}',
+                  style: const TextStyle(fontSize: 11, color: _muted),
+                ),
+              if (request.receivedQuantity != null)
+                Text(
+                  'Received ${_quantity(request.receivedQuantity!)} ${request.unit}',
+                  style: const TextStyle(fontSize: 11, color: _muted),
+                ),
             ],
           ),
         ),
@@ -629,6 +639,20 @@ class _CashierRequestsPageState extends State<CashierRequestsPage> {
           if (adminNote.isNotEmpty) ...[
             const SizedBox(height: 9),
             _mobileRequestField('Admin note', adminNote),
+          ],
+          if (request.orderedQuantity != null) ...[
+            const SizedBox(height: 9),
+            _mobileRequestField(
+              'Admin ordered',
+              '${_quantity(request.orderedQuantity!)} ${request.unit}',
+            ),
+          ],
+          if (request.receivedQuantity != null) ...[
+            const SizedBox(height: 9),
+            _mobileRequestField(
+              'Received',
+              '${_quantity(request.receivedQuantity!)} ${request.unit}',
+            ),
           ],
         ],
       ),

@@ -19,7 +19,7 @@ class NotificationService {
   Future<List<AppNotification>> fetchArchivedNotifications() {
     return _repository.fetchArchivedNotifications();
   }
-  
+
   Future<int> getUnreadCount() {
     return _repository.getUnreadCount();
   }
@@ -743,6 +743,8 @@ class NotificationService {
       discountAmount: request.discountAmount,
       discountEffectivePercentage: request.discountEffectivePercentage,
       subtotalAmount: request.subtotalAmount,
+      orderedQuantity: request.orderedQuantity,
+      receivedQuantity: request.receivedQuantity,
     );
     await createNotification(notification);
   }

@@ -532,6 +532,8 @@ class NotificationFactory {
     double? discountAmount,
     double? discountEffectivePercentage,
     double? subtotalAmount,
+    double? orderedQuantity,
+    double? receivedQuantity,
   }) {
     final formattedQuantity = quantity == quantity.roundToDouble()
         ? quantity.toInt().toString()
@@ -544,6 +546,8 @@ class NotificationFactory {
       _ => 'Discount',
     };
     final isDiscount = requestType == 'discount';
+    final isRestockOrder = requestType == 'restock' && orderedQuantity != null;
+    final isReceived = isRestockOrder && receivedQuantity != null;
     final discountSummary =
         '${(discountEffectivePercentage ?? 0).toStringAsFixed(2)}% '
         '(₱${(discountAmount ?? 0).toStringAsFixed(2)})';
@@ -553,6 +557,10 @@ class NotificationFactory {
       targetRoles: isPending ? const ['admin'] : [requestedByRole],
       title: isPending
           ? '$action approval requested'
+          : isReceived
+          ? 'Restock received'
+          : isRestockOrder
+          ? 'Restock order accepted'
           : '$action request ${isApproved ? 'approved' : 'rejected'}',
       body: isPending
           ? isDiscount
@@ -562,6 +570,10 @@ class NotificationFactory {
           : isDiscount
           ? 'Your $discountSummary discount request was '
                 '${isApproved ? 'approved' : 'rejected'}.'
+          : isReceived
+          ? '$receivedQuantity $unit of $productName arrived and was added to stock.'
+          : isRestockOrder
+          ? 'Admin ordered $orderedQuantity $unit of $productName. Awaiting delivery.'
           : 'Your $action request for $formattedQuantity $unit of '
                 '$productName was ${isApproved ? 'approved' : 'rejected'}.',
       type: NotificationType.system,
@@ -573,7 +585,13 @@ class NotificationFactory {
         'approvalRequestId': requestId,
         'requestType': requestType,
         'status': status,
-        'stage': status,
+        'stage': isReceived
+            ? 'received'
+            : isRestockOrder
+            ? 'ordered'
+            : status,
+        if (orderedQuantity != null) 'orderedQuantity': orderedQuantity,
+        if (receivedQuantity != null) 'receivedQuantity': receivedQuantity,
         'productId': productId,
         'productName': productName,
         'quantity': quantity,

@@ -9,6 +9,7 @@ import 'widgets/app_dialog.dart';
 import 'widgets/app_styled_dropdown.dart';
 import 'widgets/app_toast.dart';
 import 'widgets/history_pagination_footer.dart';
+import 'widgets/restock_receipt_dialog.dart';
 import '../services/app_error_mapper.dart';
 import '../services/app_logger.dart';
 
@@ -265,6 +266,22 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
     }
   }
 
+  Future<void> _openReceiptProof(InventoryApprovalRequest request) async {
+    try {
+      final url = await widget.controller.fetchRestockReceiptProofUrl(
+        request.id,
+      );
+      if (!mounted) return;
+      if (url == null) {
+        AppToast.error(context, 'Receipt image is unavailable.');
+        return;
+      }
+      await _showLargeProof(url);
+    } catch (error) {
+      if (mounted) AppToast.error(context, 'Receipt image is unavailable.');
+    }
+  }
+
   String _qty(double value) => value == value.roundToDouble()
       ? value.toInt().toString()
       : value.toStringAsFixed(2);
@@ -385,11 +402,12 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                     'Current stock',
                     '${_qty(request.currentStock)} ${request.unit}',
                   ),
-                  _detail(
-                    'Result if approved',
-                    '${_qty(request.resultingStock)} ${request.unit}',
-                    danger: request.hasStockConflict,
-                  ),
+                  if (request.type != InventoryApprovalType.restock)
+                    _detail(
+                      'Result if approved',
+                      '${_qty(request.resultingStock)} ${request.unit}',
+                      danger: request.hasStockConflict,
+                    ),
                 ],
               ],
             ),
@@ -560,6 +578,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
       return;
     }
     final note = TextEditingController(text: inlineNote);
+    final orderQuantity = TextEditingController(text: _qty(request.quantity));
     final conflict = approve && request.hasStockConflict;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -587,6 +606,20 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _reviewRequestSummary(request),
+            if (approve && request.type == InventoryApprovalType.restock) ...[
+              const SizedBox(height: 14),
+              TextField(
+                controller: orderQuantity,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Quantity to order',
+                  helperText: 'Stock changes when the delivery is received.',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             Text(
               _reviewExplanation(request, approve: approve, conflict: conflict),
@@ -628,8 +661,18 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
       ),
     );
     final reviewNote = note.text.trim();
+    final orderedQuantity = double.tryParse(orderQuantity.text.trim());
     note.dispose();
+    orderQuantity.dispose();
     if (confirmed != true || !mounted || _reviewing.isNotEmpty) return;
+    if (approve &&
+        request.type == InventoryApprovalType.restock &&
+        (orderedQuantity == null ||
+            !orderedQuantity.isFinite ||
+            orderedQuantity <= 0)) {
+      AppToast.error(context, 'Enter a valid quantity to order.');
+      return;
+    }
 
     final reviewTimer = Stopwatch()..start();
     setState(() => _reviewing.add(request.id));
@@ -652,9 +695,18 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         await widget.controller.approveInventoryApprovalRequest(
           request.id,
           reviewNote: reviewNote,
+          orderedQuantity: request.type == InventoryApprovalType.restock
+              ? orderedQuantity
+              : null,
         );
         _dismissApprovalLoadingToast();
-        if (mounted) AppToast.success(context, 'Request approved.');
+        if (mounted)
+          AppToast.success(
+            context,
+            request.type == InventoryApprovalType.restock
+                ? 'Restock ordered. Awaiting delivery.'
+                : 'Request approved.',
+          );
       } else {
         await widget.controller.rejectInventoryApprovalRequest(
           request.id,
@@ -682,7 +734,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         _dismissApprovalLoadingToast();
         final message =
             verified?.status == InventoryApprovalStatus.approved &&
-                verified?.transactionId != null
+                verified?.orderedQuantity != null
             ? 'Approved — verify the receipt; do not approve again.'
             : verified?.status == InventoryApprovalStatus.pending
             ? 'Approval not completed. Review the request before trying again.'
@@ -729,8 +781,9 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
           : 'The Cashier cannot use this discount for checkout.';
     }
     return approve
-        ? 'Approval immediately applies the inventory change and writes '
-              'transaction history.'
+        ? request.type == InventoryApprovalType.restock
+              ? 'The order decision is sent to staff. Stock changes when delivery is marked received.'
+              : 'Approval immediately applies the inventory change and writes transaction history.'
         : 'Rejection does not change inventory quantity.';
   }
 
@@ -1592,7 +1645,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
                                         InventoryApprovalType.discount =>
                                           'Approve discount',
                                         InventoryApprovalType.restock =>
-                                          'Approve & add stock',
+                                          'Accept & order',
                                         InventoryApprovalType.writeOff =>
                                           'Approve & write off',
                                       },
@@ -1700,6 +1753,28 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         if (request.status != InventoryApprovalStatus.pending) ...[
           const SizedBox(height: 12),
           _decisionBanner(request),
+          if (request.receiptProofPath != null)
+            TextButton.icon(
+              onPressed: () => _openReceiptProof(request),
+              icon: const Icon(LucideIcons.image),
+              label: const Text('View delivery proof'),
+            ),
+          if (request.type == InventoryApprovalType.restock &&
+              request.orderedQuantity != null &&
+              request.receivedAt == null) ...[
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () async {
+                final received = await showRestockReceiptDialog(
+                  context: context,
+                  controller: widget.controller,
+                  request: request,
+                );
+                if (received && mounted) await _load(force: true);
+              },
+              child: const Text('Mark delivery received'),
+            ),
+          ],
         ],
       ],
     ),
@@ -1878,7 +1953,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
               ),
         child: Text(switch (request.type) {
           InventoryApprovalType.discount => 'Approve discount',
-          InventoryApprovalType.restock => 'Approve & add stock',
+          InventoryApprovalType.restock => 'Accept & order',
           InventoryApprovalType.writeOff => 'Approve & write off',
         }),
       ),
@@ -1983,6 +2058,31 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
       if (request.status != InventoryApprovalStatus.pending) ...[
         const SizedBox(height: 24),
         _decisionBanner(request),
+        if (request.orderedQuantity != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Admin ordered ${_qty(request.orderedQuantity!)} ${request.unit}.',
+          ),
+        ],
+        if (request.receivedQuantity != null)
+          Text('Received ${_qty(request.receivedQuantity!)} ${request.unit}.'),
+        if (request.type == InventoryApprovalType.restock &&
+            request.orderedQuantity != null &&
+            request.receivedAt == null) ...[
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () async {
+              final received = await showRestockReceiptDialog(
+                context: context,
+                controller: widget.controller,
+                request: request,
+              );
+              if (received && mounted) await _load(force: true);
+            },
+            icon: const Icon(LucideIcons.packageCheck),
+            label: const Text('Mark delivery received'),
+          ),
+        ],
       ],
     ],
   );
@@ -2149,6 +2249,35 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
       if (request.status != InventoryApprovalStatus.pending) ...[
         const SizedBox(height: 24),
         _decisionBanner(request),
+        if (request.orderedQuantity != null)
+          Text(
+            'Admin ordered ${_qty(request.orderedQuantity!)} ${request.unit}.',
+          ),
+        if (request.receivedQuantity != null)
+          Text('Received ${_qty(request.receivedQuantity!)} ${request.unit}.'),
+        if (request.receiptProofPath != null)
+          TextButton.icon(
+            onPressed: () => _openReceiptProof(request),
+            icon: const Icon(LucideIcons.image),
+            label: const Text('View delivery proof'),
+          ),
+        if (request.type == InventoryApprovalType.restock &&
+            request.orderedQuantity != null &&
+            request.receivedAt == null) ...[
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () async {
+              final received = await showRestockReceiptDialog(
+                context: context,
+                controller: widget.controller,
+                request: request,
+              );
+              if (received && mounted) await _load(force: true);
+            },
+            icon: const Icon(LucideIcons.packageCheck),
+            label: const Text('Mark delivery received'),
+          ),
+        ],
       ],
     ],
   );
@@ -2162,10 +2291,26 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
     InventoryApprovalRequest request, {
     required bool after,
   }) {
+    if (request.type == InventoryApprovalType.restock &&
+        request.orderedQuantity != null &&
+        request.receivedAt == null) {
+      return _metric(
+        after ? 'After order' : 'On hand',
+        _qty(request.currentStock),
+      );
+    }
     if (request.status == InventoryApprovalStatus.pending) {
       return _metric(
-        after ? 'If approved' : 'On hand',
-        _qty(after ? request.resultingStock : request.currentStock),
+        after
+            ? (request.type == InventoryApprovalType.restock
+                  ? 'After order'
+                  : 'If approved')
+            : 'On hand',
+        _qty(
+          after && request.type != InventoryApprovalType.restock
+              ? request.resultingStock
+              : request.currentStock,
+        ),
       );
     }
     if (request.status == InventoryApprovalStatus.rejected) {
@@ -2305,7 +2450,7 @@ class _ApprovalCenterPageState extends State<ApprovalCenterPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${approved ? 'Approved' : 'Rejected'} by ${request.reviewedByName ?? 'Administrator'}'
+            '${approved ? request.displayStatus : 'Rejected'} by ${request.reviewedByName ?? 'Administrator'}'
             '${request.reviewedAt == null ? '' : ' · ${_when(request.reviewedAt!)}'}',
             style: TextStyle(
               color: color,
